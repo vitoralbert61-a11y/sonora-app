@@ -10,8 +10,8 @@ android {
         applicationId 'br.vitor.sonora'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1'
     }
 
     // chave fixa: assim cada APK novo instala por cima do anterior

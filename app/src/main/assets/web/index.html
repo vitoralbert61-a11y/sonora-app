@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1115">
+  <meta name="theme-color" content="#030303">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Sonora</title>
@@ -19,73 +19,74 @@
       <img src="icon.svg" alt="" width="64" height="64">
       <h1>Sonora</h1>
       <input type="password" id="loginPass" placeholder="Senha" autocomplete="current-password" required>
-      <button type="submit" class="btn primary">Entrar</button>
+      <button type="submit" class="pill white">Entrar</button>
       <p id="loginErr" class="err"></p>
     </form>
   </div>
 
-  <header class="top">
+  <header class="top" id="top">
     <button id="backBtn" class="icon-btn hidden" aria-label="Voltar">
-      <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+      <svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
     </button>
-    <h1 id="title" class="title">Sonora</h1>
+    <div class="brand" id="brand"><img src="icon.svg" alt=""><span>Sonora</span></div>
+    <h1 id="title" class="title hidden"></h1>
+    <div class="search-box hidden" id="searchBox">
+      <input id="search" type="search" placeholder="Buscar músicas, álbuns, artistas" autocomplete="off" enterkeyhint="search">
+    </div>
     <div class="top-actions">
-      <button id="uploadBtn" class="icon-btn" aria-label="Enviar músicas" title="Enviar músicas">
-        <svg viewBox="0 0 24 24"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>
-      </button>
-      <button id="setBtn" class="icon-btn native-only" aria-label="Servidor" title="Servidor">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-      </button>
-      <button id="scanBtn" class="icon-btn" aria-label="Atualizar biblioteca" title="Atualizar biblioteca">
-        <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
-      </button>
+      <button id="searchBtn" class="icon-btn" aria-label="Buscar"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
+      <button id="menuBtn" class="avatar" aria-label="Opções">S</button>
     </div>
     <input type="file" id="fileInput" multiple accept="audio/*,.flac,.opus,.m4a" hidden>
   </header>
-
-  <div class="search-wrap">
-    <input id="search" type="search" placeholder="Buscar música, artista ou álbum" autocomplete="off">
-  </div>
-
-  <nav class="tabs" id="tabs">
-    <button data-tab="songs" class="active">Músicas</button>
-    <button data-tab="albums">Álbuns</button>
-    <button data-tab="artists">Artistas</button>
-    <button data-tab="playlists">Playlists</button>
-    <button data-tab="downloads" class="native-only">Baixadas</button>
-  </nav>
 
   <div id="status" class="status hidden"></div>
   <main id="view" class="view"></main>
 
   <!-- Mini player -->
-  <footer id="mini" class="mini hidden">
-    <div class="mini-progress"><div id="miniBar"></div></div>
+  <div id="mini" class="mini hidden">
     <div class="mini-row">
-      <img id="miniCover" class="cover sm" alt="">
+      <img id="miniCover" class="cover" alt="">
       <div class="mini-meta" id="miniOpen">
         <div id="miniTitle" class="t1"></div>
         <div id="miniArtist" class="t2"></div>
       </div>
-      <button id="miniPrev" class="icon-btn" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5L9 12l10 7z" class="fill"/></svg></button>
       <button id="miniPlay" class="icon-btn play" aria-label="Tocar"><svg viewBox="0 0 24 24"><path class="fill ico-play" d="M7 4l13 8-13 8z"/><path class="fill ico-pause" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
       <button id="miniNext" class="icon-btn" aria-label="Próxima"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 5l10 7-10 7z" class="fill"/></svg></button>
     </div>
-  </footer>
+    <div class="mini-progress"><div id="miniBar"></div></div>
+  </div>
+
+  <!-- Navegação inferior -->
+  <nav class="bottom-nav" id="nav">
+    <button data-tab="home" class="active">
+      <svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span>Início</span>
+    </button>
+    <button data-tab="explore">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Explorar</span>
+    </button>
+    <button data-tab="library">
+      <svg viewBox="0 0 24 24"><path d="M4 4v16M8 4v16M13 4l6 16"/></svg><span>Biblioteca</span>
+    </button>
+  </nav>
 
   <!-- Player em tela cheia -->
   <section id="full" class="full hidden" aria-label="Tocando agora">
     <div class="full-head">
       <button id="fullClose" class="icon-btn" aria-label="Fechar"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
-      <span>Tocando agora</span>
-      <button id="queueBtn" class="icon-btn" aria-label="Fila"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+      <div class="full-src" id="fullSrc">Tocando agora</div>
+      <button id="fullMore" class="icon-btn" aria-label="Mais opções"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6" class="fill"/><circle cx="12" cy="12" r="1.6" class="fill"/><circle cx="12" cy="19" r="1.6" class="fill"/></svg></button>
     </div>
     <div class="full-body">
       <img id="fullCover" class="cover xl" alt="">
-      <div class="full-meta">
-        <div id="fullTitle" class="t1"></div>
-        <div id="fullArtist" class="t2 link"></div>
-        <div id="fullAlbum" class="t3 link"></div>
+      <div class="full-info">
+        <div class="full-meta">
+          <div id="fullTitle" class="big"></div>
+          <div id="fullArtist" class="t2 link"></div>
+        </div>
+        <button id="likeBtn" class="icon-btn like" aria-label="Curtir">
+          <svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>
+        </button>
       </div>
       <div class="seek">
         <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posição">
@@ -94,7 +95,7 @@
       <div class="controls">
         <button id="shuffleBtn" class="icon-btn toggle" aria-label="Aleatório"><svg viewBox="0 0 24 24"><path d="M4 7h3c4 0 6 10 10 10h3M4 17h3c1.5 0 2.7-1.4 3.8-3.2M13.2 10.2C14.3 8.4 15.5 7 17 7h3M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button>
         <button id="prevBtn" class="icon-btn lg" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5L9 12l10 7z" class="fill"/></svg></button>
-        <button id="playBtn" class="icon-btn xl play" aria-label="Tocar"><svg viewBox="0 0 24 24"><path class="fill ico-play" d="M7 4l13 8-13 8z"/><path class="fill ico-pause" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+        <button id="playBtn" class="icon-btn xl play" aria-label="Tocar"><svg viewBox="0 0 24 24"><path class="fill ico-play" d="M8 5l12 7-12 7z"/><path class="fill ico-pause" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
         <button id="nextBtn" class="icon-btn lg" aria-label="Próxima"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 5l10 7-10 7z" class="fill"/></svg></button>
         <button id="repeatBtn" class="icon-btn toggle" aria-label="Repetir"><svg viewBox="0 0 24 24"><path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4"/></svg><span id="repeatOne" class="badge hidden">1</span></button>
       </div>
@@ -103,18 +104,27 @@
         <input type="range" id="volume" min="0" max="100" value="100" aria-label="Volume">
       </div>
     </div>
-    <div id="queuePanel" class="queue hidden">
-      <div class="queue-head"><strong>Fila</strong><button id="queueClear" class="btn small">Limpar</button></div>
-      <div id="queueList"></div>
+    <div class="full-tabs">
+      <button data-ft="queue">A seguir</button>
+      <button data-ft="related">Relacionado</button>
+    </div>
+    <div id="fullPanel" class="full-panel hidden">
+      <div class="panel-head">
+        <div class="panel-tabs" id="panelTabs">
+          <button data-ft="queue">A seguir</button>
+          <button data-ft="related">Relacionado</button>
+        </div>
+        <button id="panelClose" class="icon-btn" aria-label="Fechar"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div id="panelBody" class="panel-body"></div>
     </div>
   </section>
 
   <!-- Menu de ações (bottom sheet) -->
   <div id="sheet" class="sheet hidden">
     <div class="sheet-card">
-      <div id="sheetTitle" class="sheet-title"></div>
+      <div id="sheetHead" class="sheet-head"></div>
       <div id="sheetBody"></div>
-      <button class="btn block" id="sheetCancel">Cancelar</button>
     </div>
   </div>
 
