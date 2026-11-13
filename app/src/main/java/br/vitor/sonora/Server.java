@@ -79,13 +79,16 @@ public final class Server {
         return c.isEmpty() ? "" : c.get(0); // nenhum respondeu: não fixa, tenta de novo depois
     }
 
+    /** Esquece o endereço escolhido (a rede mudou): na próxima chamada testa casa → Tailscale de novo. */
+    public synchronized void reset() { active = null; }
+
     private synchronized void forget(String b) {
         if (b != null && b.equals(active)) active = null;
     }
 
     private boolean ping(String b) {
         try {
-            HttpURLConnection c = open(b + "/api/auth", "GET", 1500, 3000);
+            HttpURLConnection c = open(b + "/api/auth", "GET", 2500, 4000);
             int code = c.getResponseCode();
             c.disconnect();
             return code > 0;
@@ -128,11 +131,12 @@ public final class Server {
     /** Requisição com corpo pequeno (JSON). Se o endereço atual falhar, tenta o outro uma vez. */
     public Resp request(String method, String path, byte[] body) throws IOException {
         IOException last = null;
-        for (int attempt = 0; attempt < 2; attempt++) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (attempt > 0) { try { Thread.sleep(800L * attempt); } catch (InterruptedException ignored) { } }
             String b = base();
             if (b.isEmpty()) throw new IOException("Servidor não configurado");
             try {
-                HttpURLConnection c = open(b + path, method, 3000, 20000);
+                HttpURLConnection c = open(b + path, method, 4000, 20000);
                 if (body != null) {
                     c.setDoOutput(true);
                     c.setRequestProperty("Content-Type", "application/json; charset=utf-8");

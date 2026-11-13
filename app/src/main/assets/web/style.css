@@ -285,3 +285,6 @@ html:not(.native) .native-only { display: none !important; }
 .best .cover { width: 72px; height: 72px; border-radius: 4px; }
 .best.round-pic .cover { border-radius: 50%; }
 .best .t1 { font-size: 18px; font-weight: 700; }
+
+/* sem conexão: músicas não baixadas ficam apagadas */
+.native.offline .row[data-id]:not(.dl) { opacity: .4; }

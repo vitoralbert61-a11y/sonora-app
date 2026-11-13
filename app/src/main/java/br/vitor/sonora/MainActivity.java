@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.database.Cursor;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -61,6 +63,7 @@ public class MainActivity extends ComponentActivity {
     private boolean pageLoaded = false, readySent = false;
     private Server srv;
     private Downloads dl;
+    private ConnectivityManager.NetworkCallback netCb;
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     @Override
@@ -128,6 +131,19 @@ public class MainActivity extends ComponentActivity {
         });
 
         web.loadUrl(START);
+
+        // quando a rede volta (Wi-Fi, 4G, Tailscale), testa os endereços de novo e avisa a tela
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            netCb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(@NonNull Network network) {
+                    srv.reset();
+                    main.postDelayed(() -> js("window.__nativeOnline&&window.__nativeOnline()"), 1200);
+                }
+            };
+            cm.registerDefaultNetworkCallback(netCb);
+        } catch (Exception ignored) { }
     }
 
     @Override
@@ -162,6 +178,9 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onDestroy() {
         dl.setListener(null);
+        if (netCb != null) {
+            try { getSystemService(ConnectivityManager.class).unregisterNetworkCallback(netCb); } catch (Exception ignored) { }
+        }
         WebView w = web;
         web = null;
         if (w != null) w.destroy();
@@ -354,6 +373,19 @@ public class MainActivity extends ComponentActivity {
                 }
                 js("window.__nativeResp(" + JSONObject.quote(id) + "," + status + "," + JSONObject.quote(text) + "," + offline + ")");
             });
+        }
+
+        /** Biblioteca guardada da última vez que conectou (para abrir na hora). */
+        @JavascriptInterface
+        public String cachedLibrary() {
+            String c = readCache("library.json");
+            return c == null ? "" : c;
+        }
+
+        @JavascriptInterface
+        public String cachedPlaylists() {
+            String c = readCache("playlists.json");
+            return c == null ? "" : c;
         }
 
         @JavascriptInterface

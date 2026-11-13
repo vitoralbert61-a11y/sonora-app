@@ -186,22 +186,65 @@ function mixFor(name) {
   return out;
 }
 
-async function loadLibrary() {
-  const [lib, pls] = await Promise.all([api('library'), api('playlists')]);
-  S.allTracks = lib.tracks;
-  // sem conexão: mostra só o que está baixado no celular
-  indexLibrary(S.offline ? lib.tracks.filter((t) => S.downloads.has(t.id)) : lib.tracks);
+// assinatura da biblioteca: só redesenha a tela se algo mudou de verdade
+const libSig = (tracks, pls) => `${tracks.length}|${tracks.reduce((m, t) => Math.max(m, t.mtime || 0), 0)}|${JSON.stringify(pls.map((p) => [p.id, p.name, p.trackIds.length]))}`;
+let shownSig = '';
+
+function applyLibrary(tracks, pls, { quiet = false } = {}) {
+  S.allTracks = tracks;
   S.playlists = pls;
-  showOffline();
-  if (lib.scanning && !S.offline) pollScan();
+  const sig = libSig(tracks, pls);
+  if (quiet && sig === shownSig) return false;
+  shownSig = sig;
+  indexLibrary(tracks); // a biblioteca inteira continua visível mesmo sem conexão
   render();
+  return true;
+}
+
+async function loadLibrary(opts = {}) {
+  const [lib, pls] = await Promise.all([api('library'), api('playlists')]);
+  const wasOffline = S.offline;
+  if (S.offline && S.tracks.length) {
+    // servidor fora, mas a tela já tem a biblioteca: mantém e tenta de novo depois
+    showOffline();
+    scheduleReconnect();
+    return;
+  }
+  applyLibrary(lib.tracks, pls, opts);
+  showOffline();
+  if (S.offline) scheduleReconnect();
+  else if (wasOffline && opts.quiet) toast('Conectado ao servidor');
+  if (lib.scanning && !S.offline) pollScan();
 }
 
 function showOffline() {
   const st = $('#status');
-  if (S.offline) { st.classList.remove('hidden'); st.textContent = 'Sem conexão com o servidor — mostrando só as músicas baixadas.'; }
+  document.documentElement.classList.toggle('offline', S.offline);
+  if (S.offline) { st.classList.remove('hidden'); st.textContent = 'Sem conexão com o servidor — tocando só as músicas baixadas. Tentando reconectar…'; }
   else if (st.textContent.startsWith('Sem conexão')) st.classList.add('hidden');
 }
+
+// reconexão automática: tenta de novo sozinho (e na hora em que a rede volta)
+let reconnectT, reconnectDelay = 3000;
+function scheduleReconnect() {
+  clearTimeout(reconnectT);
+  reconnectT = setTimeout(() => refreshLibrary(), reconnectDelay);
+  reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+}
+let refreshing = false;
+async function refreshLibrary() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    await loadLibrary({ quiet: true });
+    if (!S.offline) reconnectDelay = 3000;
+  } catch { scheduleReconnect(); }
+  finally { refreshing = false; }
+}
+window.__nativeOnline = () => { reconnectDelay = 3000; refreshLibrary(); };
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && libLoaded) refreshLibrary();
+});
 
 let scanPoll;
 function pollScan() {
@@ -862,6 +905,16 @@ window.__nativeDownloads = applyDownloads;
 // ---------------- player ----------------
 function playList(ids, start = 0, shuffled = false, ctx = null) {
   if (!ids.length) return;
+  if (N && S.offline) {
+    const want = ids[start];
+    ids = ids.filter((id) => S.downloads.has(id));
+    if (!ids.length || (!shuffled && !S.downloads.has(want))) {
+      toast('Sem conexão: só dá para tocar as músicas baixadas');
+      refreshLibrary();
+      return;
+    }
+    start = Math.max(0, ids.indexOf(want));
+  }
   S.original = ids.slice();
   S.shuffle = shuffled;
   if (shuffled) { S.queue = shuffleArr(ids.slice()); S.index = 0; }
@@ -1261,7 +1314,21 @@ $('#loginForm').onsubmit = async (e) => {
 // ---------------- início ----------------
 async function start() {
   S.sort = store.get('sort', 'recent');
-  if (N) { try { applyDownloads(N.downloads()); } catch {} }
+  if (N) {
+    try { applyDownloads(N.downloads()); } catch {}
+    // abre na hora com a biblioteca guardada no celular e a última música; atualiza com o servidor em seguida
+    try {
+      const lib = JSON.parse(N.cachedLibrary() || 'null');
+      const pls = JSON.parse(N.cachedPlaylists() || '[]');
+      if (lib && lib.tracks && lib.tracks.length) {
+        applyLibrary(lib.tracks, pls);
+        libLoaded = true;
+        restoreState();
+        refreshLibrary();
+        return;
+      }
+    } catch {}
+  }
   try {
     await loadLibrary();
     libLoaded = true;
