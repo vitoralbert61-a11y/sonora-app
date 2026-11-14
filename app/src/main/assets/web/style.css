@@ -288,3 +288,109 @@ html:not(.native) .native-only { display: none !important; }
 
 /* sem conexão: músicas não baixadas ficam apagadas */
 .native.offline .row[data-id]:not(.dl) { opacity: .4; }
+
+/* ================= animações ================= */
+:root { --ease: cubic-bezier(.2, .8, .2, 1); }
+
+/* troca de tela */
+.view.anim-push { animation: inRight .32s var(--ease); }
+.view.anim-back { animation: inLeft .32s var(--ease); }
+.view.anim-tab > * { animation: fadeUp .38s var(--ease) both; }
+.view.anim-tab > *:nth-child(2) { animation-delay: .04s; }
+.view.anim-tab > *:nth-child(3) { animation-delay: .08s; }
+.view.anim-tab > *:nth-child(4) { animation-delay: .12s; }
+.view.anim-tab > *:nth-child(5) { animation-delay: .16s; }
+.view.anim-tab > *:nth-child(n+6) { animation-delay: .2s; }
+@keyframes inRight { from { opacity: 0; transform: translateX(36px); } to { opacity: 1; transform: none; } }
+@keyframes inLeft { from { opacity: 0; transform: translateX(-36px); } to { opacity: 1; transform: none; } }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* player em tela cheia sobe e desce */
+.full:not(.hidden) { animation: sheetUp .34s var(--ease); }
+.full.closing { animation: sheetDown .21s ease-in forwards; }
+@keyframes sheetUp { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes sheetDown { from { transform: translateY(0); } to { transform: translateY(100%); } }
+.full-panel.closing { animation: sheetDown .21s ease-in forwards; }
+
+/* menus */
+.sheet:not(.hidden) { animation: fadeIn .2s ease; }
+.sheet:not(.hidden) .sheet-card { animation: sheetUp .3s var(--ease); }
+.sheet.closing { animation: fadeOut .21s ease forwards; }
+.sheet.closing .sheet-card { animation: sheetDown .21s ease-in forwards; }
+@keyframes fadeOut { to { opacity: 0; } }
+
+/* mini player aparece subindo; barra de progresso desliza suave */
+.mini:not(.hidden) { animation: miniIn .35s var(--ease); }
+@keyframes miniIn { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+#miniBar { transition: width .9s linear; }
+
+/* capa diminui quando pausa (e volta ao tocar) */
+.full .cover.xl { transition: transform .45s var(--ease), box-shadow .45s; }
+body:not(.playing) .full .cover.xl { transform: scale(.88); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.full { transition: background .6s ease; }
+
+/* troca de música */
+.swap { animation: swapIn .4s var(--ease); }
+@keyframes swapIn { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+.full .cover.xl.swap { animation: coverIn .45s var(--ease); }
+@keyframes coverIn { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+body:not(.playing) .full .cover.xl.swap { animation: none; }
+
+/* toque: botões e cartões afundam um pouco */
+.icon-btn, .round-btn, .play-big, .pill, .chip, .tile, .mood, .explore-btns button, .bottom-nav button, .more-btn, .avatar {
+  transition: transform .12s ease, background-color .2s ease, color .2s ease;
+}
+.icon-btn:active, .round-btn:active, .play-big:active, .pill:active, .chip:active, .more-btn:active, .avatar:active { transform: scale(.9); }
+.tile:active, .mood:active, .explore-btns button:active, .best:active { transform: scale(.96); }
+.row { transition: background-color .15s ease; }
+.icon-btn.xl:active { transform: scale(.92); }
+.play .ico-play, .play .ico-pause { transform-origin: center; animation: iconIn .22s var(--ease); }
+@keyframes iconIn { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* navegação inferior: ícone ativo dá um pulinho */
+.bottom-nav button.active svg { animation: navPop .35s var(--ease); }
+@keyframes navPop { 0% { transform: scale(.8); } 60% { transform: scale(1.12); } 100% { transform: none; } }
+.chip { transition: background-color .2s ease, color .2s ease, transform .12s ease; }
+
+/* curtir: coração estoura */
+.like.pop svg { animation: heartPop .45s var(--ease); }
+@keyframes heartPop { 0% { transform: scale(1); } 35% { transform: scale(1.35); } 100% { transform: scale(1); } }
+.like svg { transition: fill .2s ease; }
+
+/* toast desliza */
+.toast:not(.hidden) { animation: toastIn .3s var(--ease); }
+@keyframes toastIn { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* barrinhas de "tocando" na música atual */
+.pic { position: relative; flex: none; display: block; }
+.eq { display: none; position: absolute; inset: 0; align-items: flex-end; justify-content: center; gap: 2px; padding-bottom: 14px; background: rgba(0,0,0,.55); border-radius: 4px; }
+.num .eq { position: static; background: none; padding: 0; height: 16px; width: 22px; }
+.row.current .eq { display: flex; }
+.row.current .num b { display: none; }
+.eq i { display: block; width: 3px; height: 4px; background: #fff; border-radius: 1px; }
+.playing .row.current .eq i { animation: eq .9s ease-in-out infinite; }
+.playing .row.current .eq i:nth-child(2) { animation-delay: -.3s; animation-duration: .7s; }
+.playing .row.current .eq i:nth-child(3) { animation-delay: -.6s; animation-duration: 1.1s; }
+.row.current .eq i { height: 8px; }
+@keyframes eq { 0%, 100% { height: 4px; } 50% { height: 16px; } }
+.num .eq { justify-content: center; }
+.row .pic .cover { width: 48px; height: 48px; border-radius: 4px; }
+.row.round-pic .pic .cover, .row.round-pic .cover { border-radius: 50%; }
+
+/* reprodução automática */
+.auto-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px 6px; }
+.auto-row > div { flex: 1; min-width: 0; }
+.auto-row .t2 { white-space: normal; }
+.switch { position: relative; width: 44px; height: 26px; border-radius: 13px; background: rgba(255,255,255,.25); flex: none; transition: background .2s ease; }
+.switch i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .22s var(--ease); }
+.switch.on { background: #3ea6ff; }
+.switch.on i { transform: translateX(18px); }
+.auto-div { border-top: 1px solid rgba(255,255,255,.1); margin-top: 8px; padding-top: 14px; color: #fff; font-weight: 600; }
+
+/* imagens das prateleiras deslizam suave no scroll lateral */
+.hscroll { scroll-behavior: smooth; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

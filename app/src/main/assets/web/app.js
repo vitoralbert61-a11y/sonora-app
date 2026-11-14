@@ -285,30 +285,52 @@ async function toggleLike(id) {
 function updateLike() {
   const id = S.queue[S.index];
   const on = id && isLiked(id);
-  $('#likeBtn').classList.toggle('on', !!on);
+  const b = $('#likeBtn');
+  if (!!on !== b.classList.contains('on') && b._ready && !reduceMotion) { b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); }
+  b._ready = true;
+  b.classList.toggle('on', !!on);
 }
 
 // ---------------- navegação ----------------
 const TAB_TITLES = { home: '', explore: 'Explorar', library: 'Biblioteca' };
 
-function go(v) { S.stack.push(v); history.pushState({ v: S.stack.length }, ''); render(); window.scrollTo(0, 0); }
+const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let navDir = 'tab';
+function go(v) { S.stack.push(v); history.pushState({ v: S.stack.length }, ''); navDir = 'push'; render(); window.scrollTo(0, 0); }
 function setTab(tab) {
   if (S.tab === tab && !S.stack.length) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   S.tab = tab; S.stack = [];
-  render(); window.scrollTo(0, 0);
+  navDir = 'tab'; render(); window.scrollTo(0, 0);
 }
 
 // camadas (tela cheia / painel / menu) entram no histórico para o "voltar" do celular funcionar
 const layers = [];
-function openLayer(name, el) { el.classList.remove('hidden'); layers.push({ name, el }); history.pushState({ layer: name }, ''); }
+function openLayer(name, el) {
+  clearTimeout(el._closeT);
+  el.classList.remove('hidden', 'closing');
+  el.style.transform = ''; el.style.transition = '';
+  layers.push({ name, el }); history.pushState({ layer: name }, '');
+}
 function goFromLayer(v) {
   while (layers.length) closeTopLayer();
-  S.stack.push(v); history.replaceState({ v: S.stack.length }, ''); render(); window.scrollTo(0, 0);
+  S.stack.push(v); history.replaceState({ v: S.stack.length }, ''); navDir = 'push'; render(); window.scrollTo(0, 0);
 }
-function closeTopLayer() { const l = layers.pop(); if (l) l.el.classList.add('hidden'); }
+function closeTopLayer() {
+  const l = layers.pop();
+  if (!l) return;
+  const el = l.el;
+  // fechado arrastando (já saiu da tela) ou sem animação: some na hora
+  if (reduceMotion || el.dataset.swiped) {
+    delete el.dataset.swiped;
+    el.classList.add('hidden'); el.style.transform = ''; el.style.transition = '';
+    return;
+  }
+  el.classList.add('closing');
+  el._closeT = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('closing'); }, 210);
+}
 window.addEventListener('popstate', () => {
   if (layers.length) return closeTopLayer();
-  if (S.stack.length) { S.stack.pop(); render(); }
+  if (S.stack.length) { S.stack.pop(); navDir = 'back'; render(); }
 });
 
 // ---------------- renderização ----------------
@@ -329,6 +351,13 @@ function setHeader(mode, title = '') {
 function render() {
   if (observer) observer.disconnect();
   ctxReg = [];
+  // animação de entrada da tela: vem da direita ao abrir, da esquerda ao voltar, sobe ao trocar de aba
+  if (!reduceMotion) {
+    view.classList.remove('anim-push', 'anim-back', 'anim-tab');
+    void view.offsetWidth;
+    view.classList.add('anim-' + navDir);
+  }
+  navDir = 'tab';
   const top = S.stack[S.stack.length - 1];
   $('#backBtn').classList.toggle('hidden', !top);
   $('#top').classList.toggle('clear', !!top && ['artist', 'album', 'playlist'].includes(top.type));
@@ -357,7 +386,8 @@ function renderEmpty() {
 // ----- peças -----
 function trackRow(t, i, ctx, opts = {}) {
   const cls = (S.queue[S.index] === t.id ? ' current' : '') + (S.downloads.has(t.id) ? ' dl' : '');
-  const left = opts.numbered ? `<span class="num">${t.track || i + 1}</span>` : img(t.id);
+  const eq = '<span class="eq"><i></i><i></i><i></i></span>';
+  const left = opts.numbered ? `<span class="num"><b>${t.track || i + 1}</b>${eq}</span>` : `<span class="pic">${img(t.id)}${eq}</span>`;
   const sub = opts.numbered ? esc(t.artist) : `${esc(t.artist)} • ${esc(t.album)}`;
   return `<div class="row${cls}" data-ctx="${ctx}" data-i="${i}" data-id="${t.id}">${left}
     <div class="meta"><div class="t1">${esc(t.title)}</div><div class="t2">${sub}</div></div>
@@ -902,6 +932,69 @@ function applyDownloads(json) {
 }
 window.__nativeDownloads = applyDownloads;
 
+// ---------------- reprodução automática ----------------
+// Quando a fila está acabando, completa com músicas parecidas (mesmo artista, mesmo gênero, mesma época).
+// Mantém sempre uma boa folga à frente, assim continua tocando mesmo com a tela desligada.
+const AUTO_AHEAD = 30;
+S.autoplay = store.get('autoplay', true);
+S.autoFrom = -1; // posição na fila onde começam as músicas adicionadas automaticamente
+
+function radioFor(seedId, exclude, n) {
+  const seed = S.byId.get(seedId);
+  const avail = (id) => !exclude.has(id) && (!N || !S.offline || S.downloads.has(id));
+  const pick = (arr, k) => shuffleArr(arr.filter(avail)).slice(0, k);
+  if (!seed) return pick(S.tracks.map((t) => t.id), n);
+  const ar = S.artistByName.get(seed.artist);
+  const sameArtist = pick(ar ? ar.ids : [], Math.ceil(n * 0.3));
+  const sameGenre = seed.genre ? pick(S.tracks.filter((t) => t.genre === seed.genre && t.artist !== seed.artist).map((t) => t.id), Math.ceil(n * 0.5)) : [];
+  const dec = seed.year ? Math.floor(seed.year / 10) : null;
+  const sameEra = dec ? pick(S.tracks.filter((t) => t.year && Math.floor(t.year / 10) === dec && t.artist !== seed.artist).map((t) => t.id), Math.ceil(n * 0.2)) : [];
+  let out = [...new Set([...sameArtist, ...sameGenre, ...sameEra])];
+  if (out.length < n) {
+    const used = new Set(out);
+    out = out.concat(pick(S.tracks.map((t) => t.id).filter((id) => !used.has(id)), n - out.length));
+  }
+  // mistura sem deixar duas do mesmo artista seguidas quando possível
+  out = shuffleArr(out);
+  for (let i = 1; i < out.length; i++) {
+    if (S.byId.get(out[i])?.artist === S.byId.get(out[i - 1])?.artist) {
+      const j = out.findIndex((id, k) => k > i && S.byId.get(id)?.artist !== S.byId.get(out[i - 1])?.artist);
+      if (j > 0) [out[i], out[j]] = [out[j], out[i]];
+    }
+  }
+  return out.slice(0, n);
+}
+function extendQueue() {
+  if (!S.autoplay || S.index < 0 || !S.tracks.length || S.repeat !== 'off') return;
+  const ahead = S.queue.length - 1 - S.index;
+  if (ahead >= AUTO_AHEAD) return;
+  // evita repetir o que acabou de tocar ou já está na fila
+  // (em bibliotecas pequenas a janela encolhe, para nunca faltar música)
+  const win = Math.max(1, Math.min(150, Math.floor(S.tracks.length * 0.6)));
+  const exclude = new Set(S.queue.slice(-win));
+  const seed = S.queue[S.queue.length - 1] || S.queue[S.index];
+  const add = radioFor(seed, exclude, AUTO_AHEAD + 10 - ahead);
+  if (!add.length) return;
+  if (S.autoFrom < 0 || S.autoFrom > S.queue.length) S.autoFrom = S.queue.length;
+  if (N) N.addItems(metaList(add), S.queue.length);
+  S.queue.push(...add); S.original.push(...add);
+  saveState(); renderPanel();
+}
+function setAutoplay(on) {
+  S.autoplay = on; store.set('autoplay', on);
+  if (!on && S.autoFrom >= 0 && S.autoFrom > S.index) {
+    // tira da fila o que foi adicionado automaticamente e ainda não tocou
+    const from = S.autoFrom, n = S.queue.length - from;
+    if (N) for (let k = n - 1; k >= 0; k--) N.removeItem(from + k);
+    const removed = new Set(S.queue.splice(from));
+    S.original = S.original.filter((id) => !removed.has(id) || S.queue.includes(id));
+    S.autoFrom = -1;
+  }
+  if (on) extendQueue();
+  saveState(); renderPanel();
+  toast(on ? 'Reprodução automática ativada' : 'Reprodução automática desativada');
+}
+
 // ---------------- player ----------------
 function playList(ids, start = 0, shuffled = false, ctx = null) {
   if (!ids.length) return;
@@ -921,19 +1014,26 @@ function playList(ids, start = 0, shuffled = false, ctx = null) {
   else { S.queue = ids.slice(); S.index = start; }
   S.ctxLabel = (ctx && ctx.label) || '';
   store.set('ctxLabel', S.ctxLabel);
+  S.autoFrom = -1;
   addRecent(ctx);
   updateToggles();
   loadCurrent(true);
+  extendQueue();
 }
 function enqueue(ids) {
   if (S.index < 0) return playList(ids, 0);
-  if (N) N.addItems(metaList(ids), S.queue.length);
-  S.queue.push(...ids); S.original.push(...ids); saveState(); renderPanel();
+  // "adicionar à fila" entra antes das músicas automáticas
+  const at = S.autoFrom > S.index ? S.autoFrom : S.queue.length;
+  if (N) N.addItems(metaList(ids), at);
+  S.queue.splice(at, 0, ...ids); S.original.push(...ids);
+  if (S.autoFrom > S.index) S.autoFrom += ids.length;
+  saveState(); renderPanel();
 }
 function playNext(ids) {
   if (S.index < 0) return playList(ids, 0);
   if (N) N.addItems(metaList(ids), S.index + 1);
   S.queue.splice(S.index + 1, 0, ...ids);
+  if (S.autoFrom > S.index) S.autoFrom += ids.length;
   const oi = S.original.indexOf(S.queue[S.index]);
   S.original.splice(oi + 1, 0, ...ids);
   saveState(); renderPanel();
@@ -983,6 +1083,7 @@ function toggleShuffle() {
   if (S.shuffle) {
     const rest = S.queue.filter((_, i) => i !== S.index);
     S.queue = [cur, ...shuffleArr(rest)]; S.index = 0;
+    S.autoFrom = -1;
   } else {
     S.queue = S.original.slice(); S.index = Math.max(0, S.queue.indexOf(cur));
   }
@@ -993,6 +1094,7 @@ function cycleRepeat() {
   S.repeat = { off: 'all', all: 'one', one: 'off' }[S.repeat];
   if (N) N.setRepeat(S.repeat);
   updateToggles(); saveState();
+  extendQueue();
   toast({ off: 'Repetir desativado', all: 'Repetir tudo', one: 'Repetir uma' }[S.repeat]);
 }
 function updateToggles() {
@@ -1001,7 +1103,7 @@ function updateToggles() {
   $('#repeatOne').classList.toggle('hidden', S.repeat !== 'one');
 }
 
-let countedId = null;
+let countedId = null, lastAnimId = null;
 function updateNowPlaying(t) {
   if (!t) return;
   $('#mini').classList.remove('hidden');
@@ -1019,6 +1121,15 @@ function updateNowPlaying(t) {
   tintFrom($('#fullCover'));
   updateLike();
   renderPanel();
+  setTimeout(extendQueue, 300);
+  // troca de música: capa e título entram com animação
+  if (!reduceMotion && lastAnimId !== t.id) {
+    lastAnimId = t.id;
+    for (const el of [$('#fullCover'), $('.full-meta'), $('.mini-row .cover'), $('.mini-meta')]) {
+      if (!el) continue;
+      el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap');
+    }
+  }
   if (countedId !== t.id) {
     countedId = t.id;
     const plays = store.get('plays', {});
@@ -1058,15 +1169,20 @@ function renderPanel() {
   const body = $('#panelBody');
   const cur = S.byId.get(S.queue[S.index]);
   if (S.panel === 'queue') {
-    const from = Math.max(0, S.index), ids = S.queue.slice(from, from + 150);
-    body.innerHTML = `<div class="panel-note">Tocando de <b>${esc(S.ctxLabel || 'sua biblioteca')}</b></div>` + ids.map((id, k) => {
+    const from = Math.max(0, S.index), ids = S.queue.slice(from, from + 200);
+    const autoAt = S.autoFrom > from ? S.autoFrom : -1;
+    body.innerHTML = `<div class="auto-row"><div><div class="t1">Reprodução automática</div><div class="t2">Continua com músicas parecidas quando a fila acaba</div></div>
+        <button class="switch${S.autoplay ? ' on' : ''}" id="autoSw" role="switch" aria-checked="${S.autoplay}"><i></i></button></div>
+      <div class="panel-note">Tocando de <b>${esc(S.ctxLabel || 'sua biblioteca')}</b> • ${plural(S.queue.length - from, 'música', 'músicas')}</div>` + ids.map((id, k) => {
       const t = S.byId.get(id); if (!t) return '';
-      return `<div class="row${k === 0 ? ' current' : ''}" data-q="${from + k}">${img(id)}
+      const div = from + k === autoAt ? `<div class="panel-note auto-div">Reprodução automática</div>` : '';
+      return `${div}<div class="row${k === 0 ? ' current' : ''}" data-q="${from + k}"><span class="pic">${img(id)}<span class="eq"><i></i><i></i><i></i></span></span>
         <div class="meta"><div class="t1">${esc(t.title)}</div><div class="t2">${esc(t.artist)}</div></div>
         ${k ? `<button class="icon-btn more" data-rm="${from + k}" aria-label="Tirar da fila">${ICON.remove}</button>` : ''}</div>`;
-    }).join('') + (S.queue.length - from > 150 ? `<div class="panel-note">+ ${S.queue.length - from - 150} músicas</div>` : '') +
+    }).join('') + (S.queue.length - from > 200 ? `<div class="panel-note">+ ${S.queue.length - from - 200} músicas</div>` : '') +
       (S.queue.length - from > 1 ? `<div style="padding:12px 16px"><button class="more-btn" id="qClear">Limpar fila</button></div>` : '');
     const qc = $('#qClear'); if (qc) qc.onclick = clearQueue;
+    $('#autoSw').onclick = () => setAutoplay(!S.autoplay);
   } else {
     if (!cur) { body.innerHTML = ''; return; }
     const ar = S.artistByName.get(cur.artist);
@@ -1084,6 +1200,7 @@ $('#panelBody').addEventListener('click', (e) => {
   if (rm) {
     const i = +rm.dataset.rm, id = S.queue[i];
     S.queue.splice(i, 1);
+    if (S.autoFrom > i) S.autoFrom--;
     if (N) N.removeItem(i);
     const oi = S.original.indexOf(id); if (oi >= 0) S.original.splice(oi, 1);
     renderPanel(); saveState(); return;
@@ -1102,6 +1219,7 @@ $('#panelBody').addEventListener('click', (e) => {
 });
 function clearQueue() {
   const cur = S.queue[S.index];
+  S.autoFrom = -1;
   S.queue = cur ? [cur] : []; S.original = S.queue.slice(); S.index = cur ? 0 : -1;
   if (N) N.keepOnlyCurrent();
   renderPanel(); saveState();
@@ -1180,7 +1298,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 function saveState() {
-  store.set('state', { queue: S.queue, original: S.original, index: S.index, shuffle: S.shuffle, repeat: S.repeat, time: (N ? nativePos : audio.currentTime) || 0 });
+  store.set('state', { queue: S.queue, original: S.original, index: S.index, shuffle: S.shuffle, repeat: S.repeat, autoFrom: S.autoFrom, time: (N ? nativePos : audio.currentTime) || 0 });
 }
 function restoreState() {
   const st = store.get('state', null);
@@ -1193,6 +1311,7 @@ function restoreState() {
   S.original = (st.original || st.queue).filter((id) => S.byId.has(id));
   S.shuffle = !!st.shuffle; S.repeat = st.repeat || 'off';
   S.index = Math.min(st.index, S.queue.length - 1);
+  S.autoFrom = st.autoFrom ?? -1;
   updateToggles();
   if (S.index >= 0) loadCurrent(false, st.time || 0);
 }
@@ -1210,6 +1329,7 @@ function doRestoreNative() {
     S.index = Math.max(0, nativeQ.index);
     S.repeat = nativeQ.repeat || 'off';
     S.shuffle = !!(st && st.shuffle);
+    S.autoFrom = st && st.queue && st.queue.length === S.queue.length ? (st.autoFrom ?? -1) : -1;
     updateToggles();
     lastNativeId = S.queue[S.index];
     countedId = lastNativeId;
@@ -1221,6 +1341,7 @@ function doRestoreNative() {
   S.original = (st.original || st.queue).filter((id) => S.byId.has(id));
   S.shuffle = !!st.shuffle; S.repeat = st.repeat || 'off';
   S.index = Math.min(st.index, S.queue.length - 1);
+  S.autoFrom = st.autoFrom ?? -1;
   updateToggles();
   N.setRepeat(S.repeat);
   if (S.index >= 0) { countedId = S.queue[S.index]; loadCurrent(false, st.time || 0); }
@@ -1250,6 +1371,60 @@ function settingsSheet(first) {
     if (clr) clr.onclick = () => { if (window.confirm('Apagar todas as músicas baixadas do celular?')) { N.clearDownloads(); closeSheet(); } };
   });
 }
+
+// ---------------- gestos ----------------
+(function swipeDownToClose() {
+  const full = $('#full');
+  let y0 = null, x0 = 0, dy = 0, t0 = 0;
+  full.addEventListener('touchstart', (e) => {
+    if (!$('#fullPanel').classList.contains('hidden') || e.target.closest('input')) { y0 = null; return; }
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; dy = 0; t0 = Date.now();
+    full.style.transition = 'none';
+  }, { passive: true });
+  full.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (Math.abs(e.touches[0].clientX - x0) > Math.abs(dy) && dy < 30) return;
+    if (dy > 0) full.style.transform = `translateY(${dy}px)`;
+  }, { passive: true });
+  full.addEventListener('touchend', () => {
+    if (y0 === null) return;
+    y0 = null;
+    const fast = dy > 60 && Date.now() - t0 < 250;
+    full.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1)';
+    if (dy > 140 || fast) {
+      full.style.transform = 'translateY(100%)';
+      full.dataset.swiped = '1';
+      setTimeout(() => history.back(), 200);
+    } else full.style.transform = '';
+  });
+})();
+(function swipeMini() {
+  const row = $('.mini-row');
+  let x0 = null, dx = 0;
+  row.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; dx = 0; row.style.transition = 'none'; }, { passive: true });
+  row.addEventListener('touchmove', (e) => {
+    if (x0 === null) return;
+    dx = e.touches[0].clientX - x0;
+    row.style.transform = `translateX(${dx}px)`; row.style.opacity = String(1 - Math.min(Math.abs(dx) / 260, 0.6));
+  }, { passive: true });
+  row.addEventListener('touchend', () => {
+    if (x0 === null) return;
+    x0 = null;
+    row.style.transition = 'transform .2s ease, opacity .2s ease';
+    if (Math.abs(dx) > 80) {
+      const dir = dx < 0 ? -1 : 1;
+      row.style.transform = `translateX(${dir * 110}%)`; row.style.opacity = '0';
+      setTimeout(() => {
+        if (dir < 0) next(); else prev();
+        row.style.transition = 'none'; row.style.transform = `translateX(${-dir * 40}%)`;
+        void row.offsetWidth;
+        row.style.transition = 'transform .25s ease, opacity .25s ease';
+        row.style.transform = ''; row.style.opacity = '';
+      }, 180);
+    } else { row.style.transform = ''; row.style.opacity = ''; }
+  });
+})();
 
 // ---------------- botões gerais ----------------
 $('#miniPlay').onclick = $('#playBtn').onclick = togglePlay;
