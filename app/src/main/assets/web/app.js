@@ -113,10 +113,110 @@ function img(id, cls = '', extra = '') {
   return `<img class="cover ${cls}" ${extra} loading="lazy" src="${coverUrl(id)}" alt="" onerror="this.onerror=null;this.src=BLANK">`;
 }
 
+// ---------------- estilos musicais ----------------
+// As tags de gênero vêm bagunçadas ("Funk Carioca", "Brazilian Funk", "Pop/Rock", vazio...).
+// Aqui cada música ganha um ESTILO limpo, usado na reprodução automática, nos mixes e nos chips de gênero.
+// Ordem de prioridade: nome da pasta → nome do álbum → tag de gênero (+ ano) → estilo do artista.
+const STYLES = [
+  // [id, nome, frases que identificam]
+  ['gospel', 'Gospel', ['gospel', 'louvor', 'worship', 'crista', 'christian', 'adoracao', 'evangelica', 'evangelico', 'hinos']],
+  ['funk', 'Funk', ['funk carioca', 'funk brasileiro', 'funk br', 'brazilian funk', 'baile funk', 'brega funk', 'funk ostentacao', 'funk consciente', 'funk melody', 'proibidao', 'mandelao', 'funk 150', 'mtg', 'montagem', 'rave funk', 'funk paulista', 'funk rj', 'funk sp', 'bailao', 'putaria']],
+  ['flashback', 'Flashback', ['flashback', 'flash back', 'anos 70', 'anos 80', 'anos 90', '70s', '80s', '90s', 'eurodance', 'euro dance', 'italo disco', 'italo', 'disco', 'new wave', 'synthpop', 'synth pop', 'freestyle', 'hi nrg', 'dance anos', 'classicos', 'romanticas internacionais']],
+  ['rnb', 'R&B e Soul', ['r and b', 'rnb', 'soul', 'motown', 'funk soul', 'neo soul', 'black music', 'quiet storm']],
+  ['funk_any', '', ['funk']], // "Funk" puro: decide pelo ano (abaixo)
+  ['rock', 'Rock', ['rock', 'metal', 'punk', 'grunge', 'hardcore', 'emo', 'indie', 'alternativo', 'alternative', 'alt rock', 'post rock', 'shoegaze', 'heavy', 'rock nacional', 'brock']],
+  ['sertanejo', 'Sertanejo', ['sertanejo', 'sertaneja', 'universitario', 'modao', 'moda de viola', 'caipira', 'arrocha', 'agronejo']],
+  ['nordeste', 'Forró e Piseiro', ['forro', 'piseiro', 'pisadinha', 'xote', 'xaxado', 'baiao', 'brega', 'tecnobrega', 'vaquejada', 'swingueira', 'pagodao']],
+  ['pagode', 'Pagode e Samba', ['pagode', 'samba', 'partido alto', 'samba enredo', 'sambao']],
+  ['axe', 'Axé', ['axe', 'frevo', 'arrastao', 'carnaval']],
+  ['mpb', 'MPB', ['mpb', 'bossa nova', 'bossa', 'musica popular brasileira', 'tropicalia', 'nova mpb']],
+  ['rap', 'Rap e Hip-Hop', ['rap', 'hip hop', 'hiphop', 'trap', 'drill', 'grime', 'boom bap', 'rap nacional']],
+  ['reggae', 'Reggae', ['reggae', 'dub', 'ska', 'dancehall']],
+  ['latina', 'Latina', ['reggaeton', 'latin', 'latino', 'latina', 'bachata', 'salsa', 'cumbia', 'merengue', 'dembow']],
+  ['eletronica', 'Eletrônica', ['electronic', 'electronica', 'eletronica', 'eletronico', 'electro', 'eletro', 'edm', 'house', 'techno', 'trance', 'dubstep', 'drum and bass', 'dnb', 'progressive', 'big room', 'lofi', 'lo fi', 'chillout', 'chill out', 'deep house', 'psytrance']],
+  ['pop', 'Pop', ['pop', 'k pop', 'kpop', 'teen pop', 'dance', 'dance pop']],
+  ['jazz', 'Jazz e Blues', ['jazz', 'blues', 'swing', 'big band']],
+  ['classica', 'Clássica e Trilhas', ['classica', 'classical', 'orquestra', 'opera', 'instrumental', 'piano', 'trilha sonora', 'soundtrack', 'ost']],
+  ['country', 'Country e Folk', ['country', 'folk', 'bluegrass']],
+  ['infantil', 'Infantil', ['infantil', 'kids', 'children', 'criancas']],
+];
+const STYLE_NAME = Object.fromEntries(STYLES.map(([id, name]) => [id, name]));
+STYLE_NAME.funk_any = 'Funk';
+// estilos vizinhos: só entram se o estilo principal tiver poucas músicas
+const STYLE_NEAR = {
+  flashback: ['pop', 'eletronica', 'rnb'], pop: ['flashback', 'eletronica'], eletronica: ['pop', 'flashback'],
+  funk: ['rap'], rap: ['funk', 'rnb'], rnb: ['rap', 'pop'], rock: [], sertanejo: ['nordeste'], nordeste: ['sertanejo', 'axe'],
+  pagode: ['axe', 'mpb'], axe: ['pagode', 'nordeste'], mpb: ['pagode'], latina: ['pop', 'funk'], reggae: [], gospel: [],
+  jazz: ['rnb'], classica: [], country: ['rock'], infantil: [],
+};
+const styleText = (s) => ' ' + norm(s).replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+const STYLE_TOKENS = new Map(STYLES.map(([id, , ph]) => [id, new Set(ph.join(' ').split(' '))]));
+const FILLER = new Set('musica musicas music som sons as os o a de do da dos das e the best of mix mixes top hits sucessos melhores playlist nacional nacionais internacional internacionais antigas antigos velhas classicos coletanea vol volume cd parte pt'.split(' '));
+
+/** Estilo pela tag de gênero (busca frases dentro do texto). */
+function styleFromTag(tag, year) {
+  if (!tag) return null;
+  const txt = styleText(tag);
+  for (const [id, , phrases] of STYLES) {
+    if (phrases.some((p) => txt.includes(' ' + p + ' '))) {
+      let s = id;
+      if (s === 'funk_any') s = year && year < 1990 ? 'rnb' : 'funk';
+      // pop/dance/eletrônica/soul antigos = flashback
+      if (['pop', 'eletronica', 'rnb'].includes(s) && year >= 1970 && year <= 1999) s = 'flashback';
+      return s;
+    }
+  }
+  return null;
+}
+/** Estilo pelo nome de uma pasta/álbum, só se o nome for "de gênero" (ex.: "Flashback Anos 80", "Rock Nacional"). */
+function styleFromName(name) {
+  const words = styleText(name).trim().split(' ').filter((w) => w && !FILLER.has(w) && !/^\d+$/.test(w) && !/^\d+s$/.test(w));
+  if (!words.length) {
+    const t = styleText(name);
+    return /\b(70|80|90)s?\b/.test(t) && / anos | (70|80|90)s /.test(t) ? 'flashback' : null;
+  }
+  for (const [id, , phrases] of STYLES) {
+    if (id === 'funk_any') continue;
+    const tok = STYLE_TOKENS.get(id);
+    if (words.every((w) => tok.has(w)) && phrases.some((p) => styleText(name).includes(' ' + p + ' '))) return id;
+  }
+  if (words.length === 1 && words[0] === 'funk') return 'funk';
+  return null;
+}
+function computeStyles(tracks) {
+  const byArtist = new Map();
+  for (const t of tracks) {
+    let s = null;
+    const dirs = t.path && t.path.includes('/') ? t.path.split('/').slice(0, -1) : [];
+    for (const d of dirs) { s = styleFromName(d); if (s) break; }
+    if (!s && t.album) s = styleFromName(t.album);
+    if (!s) s = styleFromTag(t.genre, t.year);
+    t._style = s;
+    if (s) {
+      const key = t.albumArtist || t.artist;
+      for (const a of new Set([t.artist, key])) {
+        if (!byArtist.has(a)) byArtist.set(a, new Map());
+        const m = byArtist.get(a); m.set(s, (m.get(s) || 0) + 1);
+      }
+    }
+  }
+  // músicas sem nada: herdam o estilo mais comum do artista
+  const top = (m) => [...m.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  for (const t of tracks) {
+    if (t._style) continue;
+    const m = byArtist.get(t.artist) || byArtist.get(t.albumArtist);
+    if (m) t._style = top(m);
+  }
+  S.byStyle = new Map();
+  for (const t of tracks) if (t._style) { if (!S.byStyle.has(t._style)) S.byStyle.set(t._style, []); S.byStyle.get(t._style).push(t.id); }
+}
+const styleLabel = (t) => (t && t._style ? STYLE_NAME[t._style] : (t && t.genre) || '');
+
 // ---------------- biblioteca ----------------
 function indexLibrary(tracks) {
   S.tracks = tracks;
   S.byId = new Map(tracks.map((t) => [t.id, t]));
+  computeStyles(tracks);
   const albums = new Map(), artists = new Map(), genres = new Map(), decades = new Map();
   for (const t of tracks) {
     const dir = t.path && t.path.includes('/') ? t.path.slice(0, t.path.lastIndexOf('/')) : '';
@@ -132,7 +232,8 @@ function indexLibrary(tracks) {
       if (!ar) artists.set(name, ar = { name, ids: [], albums: new Set(), mtime: 0 });
       ar.ids.push(t.id); ar.albums.add(key); ar.mtime = Math.max(ar.mtime, t.mtime || 0);
     }
-    if (t.genre) { if (!genres.has(t.genre)) genres.set(t.genre, []); genres.get(t.genre).push(t.id); }
+    const g = styleLabel(t);
+    if (g) { if (!genres.has(g)) genres.set(g, []); genres.get(g).push(t.id); }
     if (t.year > 1900) { const d = Math.floor(t.year / 10) * 10; if (!decades.has(d)) decades.set(d, []); decades.get(d).push(t.id); }
   }
   for (const a of albums.values()) {
@@ -173,9 +274,13 @@ function mixFor(name) {
   const ar = S.artistByName.get(name);
   if (!ar) return [];
   const own = shuffleArr(ar.ids.slice()).slice(0, 18);
-  const gs = new Set(ar.ids.map((id) => S.byId.get(id).genre).filter(Boolean));
-  let others = S.tracks.filter((t) => t.artist !== name && (gs.size ? gs.has(t.genre) : true)).map((t) => t.id);
-  if (others.length < 10) others = S.tracks.filter((t) => t.artist !== name).map((t) => t.id);
+  const gs = new Set(ar.ids.map((id) => S.byId.get(id)._style).filter(Boolean));
+  let others = S.tracks.filter((t) => t.artist !== name && (gs.size ? gs.has(t._style) : true)).map((t) => t.id);
+  if (others.length < 10 && gs.size) {
+    const near = new Set([...gs].flatMap((g) => STYLE_NEAR[g] || []));
+    others = others.concat(S.tracks.filter((t) => t.artist !== name && near.has(t._style)).map((t) => t.id));
+  }
+  if (others.length < 10 && !gs.size) others = S.tracks.filter((t) => t.artist !== name).map((t) => t.id);
   others = shuffleArr(others).slice(0, 32);
   const out = [];
   while (own.length || others.length) {
@@ -934,52 +1039,143 @@ function applyDownloads(json) {
 window.__nativeDownloads = applyDownloads;
 
 // ---------------- reprodução automática ----------------
-// Quando a fila está acabando, completa com músicas parecidas (mesmo artista, mesmo gênero, mesma época).
-// Mantém sempre uma boa folga à frente, assim continua tocando mesmo com a tela desligada.
+// Quando a fila está acabando, completa com músicas do MESMO ESTILO do que você escolheu.
+// O "perfil" vem só das músicas que você pôs para tocar (não das automáticas), então o estilo não vai
+// mudando aos poucos. Pular uma música automática logo no começo ensina o rádio a evitar aquele artista.
 const AUTO_AHEAD = 30;
 S.autoplay = store.get('autoplay', true);
 S.autoFrom = -1; // posição na fila onde começam as músicas adicionadas automaticamente
 
-function radioFor(seedId, exclude, n) {
-  const seed = S.byId.get(seedId);
-  const avail = (id) => !exclude.has(id) && (!N || !S.offline || S.downloads.has(id));
-  const pick = (arr, k) => shuffleArr(arr.filter(avail)).slice(0, k);
-  if (!seed) return pick(S.tracks.map((t) => t.id), n);
-  const ar = S.artistByName.get(seed.artist);
-  const sameArtist = pick(ar ? ar.ids : [], Math.ceil(n * 0.3));
-  const sameGenre = seed.genre ? pick(S.tracks.filter((t) => t.genre === seed.genre && t.artist !== seed.artist).map((t) => t.id), Math.ceil(n * 0.5)) : [];
-  const dec = seed.year ? Math.floor(seed.year / 10) : null;
-  const sameEra = dec ? pick(S.tracks.filter((t) => t.year && Math.floor(t.year / 10) === dec && t.artist !== seed.artist).map((t) => t.id), Math.ceil(n * 0.2)) : [];
-  let out = [...new Set([...sameArtist, ...sameGenre, ...sameEra])];
-  if (out.length < n) {
-    const used = new Set(out);
-    out = out.concat(pick(S.tracks.map((t) => t.id).filter((id) => !used.has(id)), n - out.length));
+/** Perfil das músicas que você escolheu: estilos (com peso), artistas e décadas. */
+function radioProfile() {
+  const end = S.autoFrom >= 0 ? Math.min(S.autoFrom, S.queue.length) : S.queue.length;
+  const start = Math.max(0, end - 25);
+  const mine = S.queue.slice(start, end).filter((id) => S.byId.has(id));
+  const ids = mine.length ? mine : [S.queue[S.index]].filter((id) => S.byId.has(id));
+  const styles = new Map(), artists = new Set(), decades = new Map();
+  ids.forEach((id, k) => {
+    const t = S.byId.get(id);
+    const w = 1 + k / ids.length; // as mais recentes pesam mais
+    if (t._style) styles.set(t._style, (styles.get(t._style) || 0) + w);
+    artists.add(t.artist);
+    if (t.year > 1900) { const d = Math.floor(t.year / 10); decades.set(d, (decades.get(d) || 0) + w); }
+  });
+  const tot = [...styles.values()].reduce((a, b) => a + b, 0);
+  // estilos com pelo menos 20% do peso (uma playlist de rock com uma de funk perdida continua rock)
+  let main = [...styles.entries()].filter(([, w]) => w / tot >= 0.2).sort((a, b) => b[1] - a[1]);
+  if (!main.length && styles.size) main = [[...styles.entries()].sort((a, b) => b[1] - a[1])[0]];
+  const share = new Map(main.map(([s, w]) => [s, w / main.reduce((a, [, x]) => a + x, 0)]));
+  return { ids, share, artists, decades };
+}
+
+const radioAvoid = () => {
+  const a = store.get('radioAvoid', {}), now = Date.now(), out = new Set();
+  for (const [k, until] of Object.entries(a)) if (until > now) out.add(k);
+  return out;
+};
+function avoidArtist(name) {
+  const a = store.get('radioAvoid', {}), now = Date.now();
+  for (const k of Object.keys(a)) if (a[k] < now) delete a[k];
+  a[name] = now + 3 * 3600e3; // evita por 3 horas
+  store.set('radioAvoid', a);
+}
+
+function radioFor(exclude, n) {
+  const P = radioProfile();
+  const avoid = radioAvoid();
+  const offlineOk = (id) => !N || !S.offline || S.downloads.has(id);
+  const ok = (id, ex) => !ex.has(id) && offlineOk(id) && !avoid.has(S.byId.get(id)?.artist);
+  // dentro do estilo, prefere a mesma época (pesos, não regra fixa)
+  const decTot = [...P.decades.values()].reduce((a, b) => a + b, 0);
+  const eraW = (t) => {
+    if (!decTot || !(t.year > 1900)) return 1;
+    const d = Math.floor(t.year / 10);
+    let best = 0;
+    for (const [pd, w] of P.decades) best = Math.max(best, (w / decTot) * (d === pd ? 1 : Math.abs(d - pd) === 1 ? 0.55 : 0.2));
+    return 0.35 + best;
+  };
+  const weighted = (ids, k) => ids.map((id) => [id, Math.random() ** (1 / eraW(S.byId.get(id)))]).sort((a, b) => b[1] - a[1]).slice(0, k).map((x) => x[0]);
+
+  const out = [];
+  const push = (arr) => { for (const id of arr) if (out.length < n && !out.includes(id)) out.push(id); };
+  const fill = (ex) => {
+    if (P.share.size) {
+      // 25% dos mesmos artistas (que sejam do estilo), o resto do estilo, na proporção do perfil
+      const same = [...P.artists].flatMap((a) => S.artistByName.get(a)?.ids || []).filter((id) => P.share.has(S.byId.get(id)._style) && ok(id, ex));
+      push(shuffleArr(same).slice(0, Math.ceil(n * 0.25)));
+      for (const [s, sh] of P.share) {
+        const pool = (S.byStyle.get(s) || []).filter((id) => ok(id, ex) && !out.includes(id));
+        push(weighted(pool, Math.ceil((n - out.length) * sh) + 2));
+      }
+      for (const s of P.share.keys()) push(weighted((S.byStyle.get(s) || []).filter((id) => ok(id, ex)), n));
+    } else {
+      // nenhuma música com estilo conhecido: mesmos artistas, mesma pasta/álbum e mesma época
+      const dirs = new Set(P.ids.map((id) => { const p = S.byId.get(id).path || ''; return p.slice(0, p.lastIndexOf('/')); }));
+      push(shuffleArr([...P.artists].flatMap((a) => S.artistByName.get(a)?.ids || []).filter((id) => ok(id, ex))).slice(0, Math.ceil(n * 0.4)));
+      push(shuffleArr(S.tracks.filter((t) => !t._style && dirs.has((t.path || '').slice(0, (t.path || '').lastIndexOf('/'))) && ok(t.id, ex)).map((t) => t.id)));
+      push(weighted(S.tracks.filter((t) => !t._style && ok(t.id, ex)).map((t) => t.id), n));
+    }
+  };
+  fill(exclude);
+  // estilo pequeno: repete músicas mais antigas da fila antes de trocar de estilo
+  if (out.length < n) fill(new Set(S.queue.slice(-12)));
+  // ainda falta? estilos vizinhos (ex.: flashback → pop antigo)
+  if (out.length < n && P.share.size) {
+    const near = [...new Set([...P.share.keys()].flatMap((s) => STYLE_NEAR[s] || []))].filter((s) => !P.share.has(s));
+    for (const s of near) push(weighted((S.byStyle.get(s) || []).filter((id) => ok(id, exclude)), n));
   }
   // mistura sem deixar duas do mesmo artista seguidas quando possível
-  out = shuffleArr(out);
-  for (let i = 1; i < out.length; i++) {
-    if (S.byId.get(out[i])?.artist === S.byId.get(out[i - 1])?.artist) {
-      const j = out.findIndex((id, k) => k > i && S.byId.get(id)?.artist !== S.byId.get(out[i - 1])?.artist);
-      if (j > 0) [out[i], out[j]] = [out[j], out[i]];
+  let res = shuffleArr(out);
+  for (let i = 1; i < res.length; i++) {
+    if (S.byId.get(res[i])?.artist === S.byId.get(res[i - 1])?.artist) {
+      const j = res.findIndex((id, k) => k > i && S.byId.get(id)?.artist !== S.byId.get(res[i - 1])?.artist);
+      if (j > 0) [res[i], res[j]] = [res[j], res[i]];
     }
   }
-  return out.slice(0, n);
+  return res.slice(0, n);
+}
+function radioStyleText() {
+  const P = radioProfile();
+  return [...P.share.keys()].map((s) => STYLE_NAME[s]).filter(Boolean).join(' + ');
 }
 function extendQueue() {
   if (!S.autoplay || S.index < 0 || !S.tracks.length || S.repeat !== 'off') return;
   const ahead = S.queue.length - 1 - S.index;
   if (ahead >= AUTO_AHEAD) return;
   // evita repetir o que acabou de tocar ou já está na fila
-  // (em bibliotecas pequenas a janela encolhe, para nunca faltar música)
   const win = Math.max(1, Math.min(150, Math.floor(S.tracks.length * 0.6)));
   const exclude = new Set(S.queue.slice(-win));
-  const seed = S.queue[S.queue.length - 1] || S.queue[S.index];
-  const add = radioFor(seed, exclude, AUTO_AHEAD + 10 - ahead);
+  const add = radioFor(exclude, AUTO_AHEAD + 10 - ahead);
   if (!add.length) return;
   if (S.autoFrom < 0 || S.autoFrom > S.queue.length) S.autoFrom = S.queue.length;
   if (N) N.addItems(metaList(add), S.queue.length);
   S.queue.push(...add); S.original.push(...add);
   saveState(); renderPanel();
+}
+
+// pular uma música automática nos primeiros 30 s = "não quero isso agora"
+let playing = { id: null, pos: 0, dur: 0, auto: false };
+function trackChanged(newId) {
+  const p = playing;
+  if (p.id && p.id !== newId && p.auto && S.autoFrom >= 0 && S.queue[p.idx + 1] === newId && !document.hidden && p.dur > 45 && p.pos < 30) {
+    const t = S.byId.get(p.id);
+    if (t) {
+      avoidArtist(t.artist);
+      // tira da fila as próximas automáticas desse artista
+      const from = Math.max(S.autoFrom, S.index + 1);
+      let removed = 0;
+      for (let i = S.queue.length - 1; i >= from; i--) {
+        if (S.byId.get(S.queue[i])?.artist === t.artist) {
+          if (N) N.removeItem(i);
+          S.queue.splice(i, 1); removed++;
+        }
+      }
+      if (removed) { extendQueue(); renderPanel(); }
+      toast(`Ok, menos ${t.artist} por enquanto`);
+    }
+  }
+  const idx = S.queue.indexOf(newId, Math.max(0, S.index - 1));
+  playing = { id: newId, idx, pos: 0, dur: S.byId.get(newId)?.duration || 0, auto: S.autoFrom >= 0 && idx >= S.autoFrom };
 }
 function setAutoplay(on) {
   S.autoplay = on; store.set('autoplay', on);
@@ -1107,6 +1303,7 @@ function updateToggles() {
 let countedId = null, lastAnimId = null;
 function updateNowPlaying(t) {
   if (!t) return;
+  if (t.id !== playing.id) trackChanged(t.id);
   $('#mini').classList.remove('hidden');
   document.body.classList.add('has-mini');
   for (const el of ['#miniCover', '#fullCover']) {
@@ -1172,7 +1369,7 @@ function renderPanel() {
   if (S.panel === 'queue') {
     const from = Math.max(0, S.index), ids = S.queue.slice(from, from + 200);
     const autoAt = S.autoFrom > from ? S.autoFrom : -1;
-    body.innerHTML = `<div class="auto-row"><div><div class="t1">Reprodução automática</div><div class="t2">Continua com músicas parecidas quando a fila acaba</div></div>
+    body.innerHTML = `<div class="auto-row"><div><div class="t1">Reprodução automática</div><div class="t2">${(() => { const st = radioStyleText(); return st ? `Continua no estilo <b>${esc(st)}</b> quando a fila acaba` : 'Continua com músicas parecidas quando a fila acaba'; })()}</div></div>
         <button class="switch${S.autoplay ? ' on' : ''}" id="autoSw" role="switch" aria-checked="${S.autoplay}"><i></i></button></div>
       <div class="panel-note">Tocando de <b>${esc(S.ctxLabel || 'sua biblioteca')}</b> • ${plural(S.queue.length - from, 'música', 'músicas')}</div>` + ids.map((id, k) => {
       const t = S.byId.get(id); if (!t) return '';
@@ -1188,9 +1385,9 @@ function renderPanel() {
     if (!cur) { body.innerHTML = ''; return; }
     const ar = S.artistByName.get(cur.artist);
     const same = ar ? ar.ids.filter((id) => id !== cur.id).slice(0, 20) : [];
-    const genre = cur.genre ? S.tracks.filter((t) => t.genre === cur.genre && t.artist !== cur.artist).map((t) => t.id) : [];
-    const rel = [...same, ...shuffleArr(genre).slice(0, 20)];
-    body.innerHTML = rel.length ? `<div class="panel-note">Mais de <b>${esc(cur.artist)}</b>${genre.length ? ` e do gênero <b>${esc(cur.genre)}</b>` : ''}</div>` +
+    const genre = cur._style ? (S.byStyle.get(cur._style) || []).filter((id) => S.byId.get(id).artist !== cur.artist) : [];
+    const rel = [...same, ...shuffleArr(genre.slice()).slice(0, 20)];
+    body.innerHTML = rel.length ? `<div class="panel-note">Mais de <b>${esc(cur.artist)}</b>${genre.length ? ` e do estilo <b>${esc(styleLabel(cur))}</b>` : ''}</div>` +
       rel.map((id, i) => { const t = S.byId.get(id); return `<div class="row" data-rel="${i}">${img(id)}<div class="meta"><div class="t1">${esc(t.title)}</div><div class="t2">${esc(t.artist)} • ${esc(t.album)}</div></div></div>`; }).join('')
       : '<div class="empty">Nada relacionado ainda.</div>';
     body._rel = rel;
@@ -1241,6 +1438,7 @@ audio.addEventListener('error', () => {
   setTimeout(() => next(true), 800);
 });
 function paintTime(c, d) {
+  playing.pos = c || 0; if (d) playing.dur = d;
   $('#miniBar').style.width = d ? (c / d) * 100 + '%' : '0';
   $('#tCur').textContent = fmt(c); $('#tDur').textContent = fmt(d);
   if (!seeking && d) { seek.value = (c / d) * 1000; paintRange(seek); }
