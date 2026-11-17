@@ -12,6 +12,7 @@ App do Sonora, o player de música do servidor Umbrel.
 - Sem conexão com o servidor, mostra só as músicas baixadas.
 - Tem **dois endereços** (⚙): o de casa (`192.168.0.249:4600`) e o do Tailscale (`100.x.x.x:4600`). O app usa o que estiver respondendo.
 - Envia músicas do celular para o servidor (botão ⬆).
+- Separa as músicas por **estilo** (Rock Clássico, Flashback, Funk, Phonk, Trap Nacional...) para a reprodução automática, os mixes e os chips de Gêneros. As músicas baixadas do YouTube vêm sem gênero, então o estilo sai da lista de artistas em `app/src/main/assets/web/estilos-artistas.js`: artista novo que tocar no estilo errado, é só colocar o nome dele lá.
 
 ## Como gerar o APK
 A cada envio para a branch `main`, a aba **Actions** do GitHub roda **"Gerar APK"** sozinha. Também dá para rodar na mão em *Run workflow*.
@@ -25,6 +26,7 @@ O APK é assinado sempre com a mesma chave (`app/sonora.keystore`). Por isso as 
 
 ## Arquivos
 - `app/src/main/assets/web/` — a tela (a mesma do servidor, com o modo app ativado).
+- `app/src/main/assets/web/estilos-artistas.js` — o estilo de cada artista.
 - `MainActivity.java` — o WebView e a ponte entre a tela e o Android.
 - `PlaybackService.java` — o player (ExoPlayer/Media3) e a notificação.
 - `Server.java` — os endereços, o login e as chamadas ao servidor.
