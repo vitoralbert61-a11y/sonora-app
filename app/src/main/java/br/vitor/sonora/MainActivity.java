@@ -7,7 +7,11 @@ import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
@@ -131,6 +135,7 @@ public class MainActivity extends ComponentActivity {
         });
 
         web.loadUrl(START);
+        askPermissionsOnce();
 
         // quando a rede volta (Wi-Fi, 4G, Tailscale), testa os endereços de novo e avisa a tela
         try {
@@ -185,6 +190,42 @@ public class MainActivity extends ComponentActivity {
         web = null;
         if (w != null) w.destroy();
         super.onDestroy();
+    }
+
+    // ---------------- segundo plano ----------------
+
+    private boolean batteryOk() {
+        try {
+            PowerManager pm = getSystemService(PowerManager.class);
+            return pm.isIgnoringBatteryOptimizations(getPackageName());
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /** Abre o pedido do Android para o app não ser "economizado" (senão a música para com a tela desligada). */
+    @SuppressLint("BatteryLife")
+    private void askBattery() {
+        if (batteryOk()) return;
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { }
+        }
+    }
+
+    private void askPermissionsOnce() {
+        android.content.SharedPreferences sp = getSharedPreferences("sonora", MODE_PRIVATE);
+        if (Build.VERSION.SDK_INT >= 33 && !sp.getBoolean("askedNotif", false)
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            sp.edit().putBoolean("askedNotif", true).apply();
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
+        }
+        if (!sp.getBoolean("askedBattery", false) && !batteryOk()) {
+            sp.edit().putBoolean("askedBattery", true).apply();
+            main.postDelayed(this::askBattery, 1500);
+        }
     }
 
     // ---------------- ponte JS ----------------
@@ -247,7 +288,9 @@ public class MainActivity extends ComponentActivity {
 
         @Override
         public void onPlayerError(@NonNull androidx.media3.common.PlaybackException error) {
-            js("window.__nativeError&&window.__nativeError('Não foi possível tocar esta música')");
+            js("window.__nativeError&&window.__nativeError(" + JSONObject.quote(PlaybackService.isNetworkError(error)
+                    ? "Sem conexão com o servidor — tentando de novo…"
+                    : "Não foi possível tocar esta música — pulando") + ")");
         }
     };
 
@@ -390,6 +433,12 @@ public class MainActivity extends ComponentActivity {
 
         @JavascriptInterface
         public String getConfig() { return srv.configJson().toString(); }
+
+        @JavascriptInterface
+        public boolean batteryOk() { return MainActivity.this.batteryOk(); }
+
+        @JavascriptInterface
+        public void askBattery() { main.post(MainActivity.this::askBattery); }
 
         @JavascriptInterface
         public void setConfig(String json) {

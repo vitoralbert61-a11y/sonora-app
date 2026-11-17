@@ -903,6 +903,7 @@ function mainMenu() {
     ['up', 'Enviar músicas', ICON.upload, uploadPick],
     ['scan', 'Atualizar biblioteca', ICON.refresh, async () => { await api('scan', { method: 'POST' }); toast('Atualizando biblioteca…'); pollScan(); }],
     ...(N ? [['srv', 'Servidor', ICON.server, () => settingsSheet(false), true]] : []),
+    ...(N && N.batteryOk && !N.batteryOk() ? [['bat', 'Permitir tocar com a tela desligada', ICON.clock, () => N.askBattery()]] : []),
   ]);
 }
 

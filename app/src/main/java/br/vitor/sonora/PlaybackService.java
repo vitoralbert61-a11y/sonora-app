@@ -2,7 +2,11 @@ package br.vitor.sonora;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
@@ -18,6 +22,7 @@ import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.session.CacheBitmapLoader;
@@ -38,6 +43,30 @@ import java.util.concurrent.Executors;
 @OptIn(markerClass = UnstableApi.class)
 public class PlaybackService extends MediaSessionService {
     private MediaSession session;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private ConnectivityManager.NetworkCallback netCb;
+    private int netRetries = 0;
+    private boolean waitingNetwork = false;
+    private final Runnable retry = this::retryNow;
+
+    /** Erros de rede/servidor fora do ar: vale tentar de novo a mesma música em vez de pular. */
+    static boolean isNetworkError(PlaybackException e) {
+        int c = e.errorCode;
+        return c == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                || c == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                || c == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                || c == PlaybackException.ERROR_CODE_TIMEOUT;
+    }
+
+    private void retryNow() {
+        main.removeCallbacks(retry);
+        if (session == null) return;
+        Player p = session.getPlayer();
+        if (p.getPlayerError() == null && p.getPlaybackState() != Player.STATE_IDLE) { waitingNetwork = false; return; }
+        Server.get(this).reset(); // testa casa → Tailscale de novo
+        p.prepare();              // retoma a mesma música, do mesmo ponto
+        p.play();
+    }
 
     @Override
     public void onCreate() {
@@ -56,7 +85,15 @@ public class PlaybackService extends MediaSessionService {
         // sonora://cover/ID   -> capa em cache ou http://servidor/api/cover/ID
         ResolvingDataSource.Factory resolving = new ResolvingDataSource.Factory(upstream, spec -> resolve(spec, srv, dl));
 
+        // guarda bastante música à frente: aguenta quedas rápidas de Wi-Fi/4G sem parar
+        DefaultLoadControl load = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(120_000, 300_000, 2_500, 5_000)
+                .setTargetBufferBytes(48 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build();
+
         ExoPlayer player = new ExoPlayer.Builder(this)
+                .setLoadControl(load)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(resolving))
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
@@ -69,14 +106,49 @@ public class PlaybackService extends MediaSessionService {
         player.addListener(new Player.Listener() {
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
-                // arquivo com problema ou servidor fora: pula para a próxima
+                srv.reset();
+                if (isNetworkError(error)) {
+                    // sem conexão com o servidor: espera e tenta de novo a mesma música
+                    // (também tenta na hora em que a rede voltar)
+                    waitingNetwork = true;
+                    netRetries++;
+                    long wait = Math.min(2_000L * netRetries, 20_000L);
+                    main.removeCallbacks(retry);
+                    main.postDelayed(retry, wait);
+                    return;
+                }
+                // arquivo com problema: pula para a próxima
+                netRetries = 0;
                 if (player.hasNextMediaItem()) {
                     player.seekToNextMediaItem();
                     player.prepare();
                     player.play();
                 }
             }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                if (isPlaying) { netRetries = 0; waitingNetwork = false; }
+            }
         });
+
+        // quando a rede volta (ou muda de Wi-Fi para 4G/Tailscale), reescolhe o endereço e retoma
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            netCb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(@NonNull Network network) {
+                    srv.reset();
+                    if (waitingNetwork) main.postDelayed(retry, 1500);
+                }
+
+                @Override
+                public void onLost(@NonNull Network network) {
+                    srv.reset();
+                }
+            };
+            cm.registerDefaultNetworkCallback(netCb);
+        } catch (Exception ignored) { }
 
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open,
@@ -131,6 +203,10 @@ public class PlaybackService extends MediaSessionService {
 
     @Override
     public void onDestroy() {
+        main.removeCallbacks(retry);
+        if (netCb != null) {
+            try { getSystemService(ConnectivityManager.class).unregisterNetworkCallback(netCb); } catch (Exception ignored) { }
+        }
         if (session != null) {
             session.getPlayer().release();
             session.release();
