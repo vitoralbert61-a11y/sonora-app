@@ -1,0 +1,15 @@
+{
+  "name": "sonora",
+  "version": "1.6.0",
+  "description": "Player de música caseiro para rodar no Umbrel / Raspberry Pi",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "multer": "^2.0.2",
+    "music-metadata": "^12.5.0"
+  }
+}

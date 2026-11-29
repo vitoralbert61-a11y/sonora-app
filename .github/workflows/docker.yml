@@ -1,0 +1,43 @@
+name: Imagem Docker do servidor
+
+on:
+  push:
+    branches: [main]
+    paths: ['server/**', 'app/src/main/assets/web/**', '.dockerignore', '.github/workflows/docker.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versão
+        id: v
+        run: echo "version=$(node -p "require('./server/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # imagem para Raspberry Pi (arm64) e PC (amd64)
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/vitoralbert61-a11y/sonora:${{ steps.v.outputs.version }}
+            ghcr.io/vitoralbert61-a11y/sonora:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.title=Sonora
+            org.opencontainers.image.description=Servidor de música do Sonora para o Umbrel
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
