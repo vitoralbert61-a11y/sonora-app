@@ -434,6 +434,14 @@ public class MainActivity extends ComponentActivity {
         @JavascriptInterface
         public String getConfig() { return srv.configJson().toString(); }
 
+        /** Sair: esquece a sessão, as playlists guardadas e para a música (o próximo usuário começa limpo). */
+        @JavascriptInterface
+        public void logout() {
+            srv.clearCookie();
+            cacheFile("playlists.json").delete();
+            withCtl(c -> { c.stop(); c.clearMediaItems(); });
+        }
+
         @JavascriptInterface
         public boolean batteryOk() { return MainActivity.this.batteryOk(); }
 

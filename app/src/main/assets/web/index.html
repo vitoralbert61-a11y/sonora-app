@@ -15,12 +15,17 @@
 <body>
   <!-- Login (só aparece se APP_PASSWORD estiver definido) -->
   <div id="login" class="login hidden">
-    <form id="loginForm">
+    <form id="loginForm" autocomplete="on">
       <img src="icon.svg" alt="" width="64" height="64">
       <h1>Sonora</h1>
+      <p class="login-sub" id="loginSub">Entre com seu usuário</p>
+      <input type="text" id="loginName" class="hidden" placeholder="Seu nome" maxlength="60" autocomplete="name">
+      <input type="text" id="loginUser" placeholder="Usuário" maxlength="32" autocapitalize="off" autocorrect="off" autocomplete="username" required>
       <input type="password" id="loginPass" placeholder="Senha" autocomplete="current-password" required>
-      <button type="submit" class="pill white">Entrar</button>
+      <input type="password" id="loginPass2" class="hidden" placeholder="Repita a senha" autocomplete="new-password">
+      <button type="submit" class="pill white" id="loginBtn">Entrar</button>
       <p id="loginErr" class="err"></p>
+      <button type="button" class="pill native-only" id="loginSrv">Endereço do servidor</button>
     </form>
   </div>
 

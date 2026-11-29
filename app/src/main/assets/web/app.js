@@ -35,10 +35,46 @@ const coverUrl = (id) => `api/cover/${id}`;
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const shuffleArr = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const hue = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
-const store = {
+// gstore: do aparelho (usuário logado, volume). store: de cada usuário (fila, gostos, histórico…)
+const gstore = {
   get(k, d) { try { const v = localStorage.getItem('sonora.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('sonora.' + k, JSON.stringify(v)); } catch {} },
 };
+const ukey = (k) => (S.uid ? `u.${S.uid}.${k}` : k);
+// gostos e histórico seguem a pessoa em qualquer aparelho (ficam guardados no servidor)
+const SYNC_KEYS = ['plays', 'recent', 'searches'];
+const store = {
+  get(k, d) { return gstore.get(ukey(k), d); },
+  set(k, v) { gstore.set(ukey(k), v); if (SYNC_KEYS.includes(k)) markSync(); },
+};
+let syncT = null, syncDirty = false;
+function markSync() { syncDirty = true; clearTimeout(syncT); syncT = setTimeout(pushData, 8000); }
+async function pushData() {
+  if (!syncDirty || !S.uid || S.offline) return;
+  syncDirty = false;
+  const body = {};
+  for (const k of SYNC_KEYS) body[k] = store.get(k, k === 'plays' ? {} : []);
+  try { await api('me/data', { method: 'PUT', body, raw: true }); } catch { syncDirty = true; }
+}
+async function pullData() {
+  let d;
+  try { d = await api('me/data', { raw: true }); } catch { return; }
+  if (!d || typeof d !== 'object') return;
+  const plays = store.get('plays', {});
+  let changed = false;
+  for (const [id, n] of Object.entries(d.plays || {})) if ((plays[id] || 0) < n) { plays[id] = n; changed = true; }
+  const key = (r) => JSON.stringify([r.type, r.key || r.name || r.id]);
+  const recLocal = store.get('recent', []);
+  const rec = [...recLocal];
+  for (const r of d.recent || []) if (!rec.some((x) => key(x) === key(r))) { rec.push(r); changed = true; }
+  const srch = [...new Set([...store.get('searches', []), ...(d.searches || [])])].slice(0, 10);
+  gstore.set(ukey('plays'), plays); gstore.set(ukey('recent'), rec.slice(0, 24)); gstore.set(ukey('searches'), srch);
+  // o que só este aparelho tinha sobe para o servidor
+  const local = JSON.stringify([Object.keys(plays).length, rec.length]), remote = JSON.stringify([Object.keys(d.plays || {}).length, (d.recent || []).length]);
+  if (local !== remote) markSync();
+  if (changed && S.tab === 'home' && !S.stack.length && libLoaded) { buildQuickPicks(); render(); }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pushData(); });
 
 const ICON = {
   play: '<svg viewBox="0 0 24 24"><path class="fill" d="M8 5l12 7-12 7z"/></svg>',
@@ -64,6 +100,8 @@ const ICON = {
   sort: '<svg viewBox="0 0 24 24"><path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   spark: '<svg viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>',
+  users: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.6-5.5 6.5-5.5s5.7 2 6.5 5.5"/><circle cx="17" cy="9" r="2.8"/><path d="M16.5 14.6c2.6.2 4.4 2 5 5.4"/></svg>',
+  logout: '<svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg>',
   grid: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>',
 };
 
@@ -84,20 +122,20 @@ function nativeCall(method, path, body) {
 async function api(path, opts = {}) {
   if (N) {
     const r = await nativeCall(opts.method || 'GET', path, opts.body);
-    if (r.status === 401) { showLogin(); throw new Error('login'); }
     let data = {};
     try { data = JSON.parse(r.text); } catch {}
     if (r.status === 0) throw new Error(data.error || 'Sem conexão com o servidor');
+    if (r.status === 401 && !opts.raw) { showLogin(); throw new Error('login'); }
     if (path === 'library') S.offline = !!r.offline;
     if (r.status >= 400) throw new Error(data.error || 'Erro ' + r.status);
     return data;
   }
   const res = await fetch('api/' + path, {
-    ...opts,
+    method: opts.method || 'GET',
     headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
     body: opts.body && !(opts.body instanceof FormData) ? JSON.stringify(opts.body) : opts.body,
   });
-  if (res.status === 401) { showLogin(); throw new Error('login'); }
+  if (res.status === 401 && !opts.raw) { showLogin(); throw new Error('login'); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Erro ' + res.status);
   return data;
@@ -510,6 +548,10 @@ function render() {
 window.addEventListener('scroll', () => { $('#top').classList.toggle('scrolled', window.scrollY > 140); }, { passive: true });
 
 function renderEmpty() {
+  if (!isAdmin()) {
+    view.innerHTML = `<div class="empty"><strong>Nenhuma música ainda</strong>Peça para o administrador colocar músicas no Sonora.</div>`;
+    return;
+  }
   view.innerHTML = `<div class="empty"><strong>Nenhuma música ainda</strong>
     Coloque arquivos na pasta de músicas do servidor ou envie pelo botão abaixo.<br>
     <button class="pill white" id="emptyUp">${ICON.upload} Enviar músicas</button></div>`;
@@ -1030,14 +1072,121 @@ function renamePlaylistSheet(p) {
 function mainMenu() {
   let c = {};
   if (N) { try { c = JSON.parse(N.getConfig()); } catch {} }
-  const head = `<div class="avatar" style="width:40px;height:40px;display:grid;place-items:center;margin:0">S</div><div class="meta"><h4>Sonora</h4>
-    <div class="t2">${plural(S.tracks.length, 'música', 'músicas')}${N ? ' • ' + esc(S.offline ? 'sem conexão' : (c.active || '').replace(/^https?:\/\//, '')) : ''}</div></div>`;
+  const u = S.user || { name: 'Sonora', username: '' };
+  const head = `${avatarHtml(u, 40)}<div class="meta"><h4>${esc(u.name)}</h4>
+    <div class="t2">${u.username ? '@' + esc(u.username) + (u.admin ? ' • Administrador' : '') + ' • ' : ''}${plural(S.tracks.length, 'música', 'músicas')}${N ? ' • ' + esc(S.offline ? 'sem conexão' : (c.active || '').replace(/^https?:\/\//, '')) : ''}</div></div>`;
   sheet('Sonora', head, [
-    ['up', 'Enviar músicas', ICON.upload, uploadPick],
-    ['scan', 'Atualizar biblioteca', ICON.refresh, async () => { await api('scan', { method: 'POST' }); toast('Atualizando biblioteca…'); pollScan(); }],
+    ...(isAdmin() ? [
+      ['up', 'Enviar músicas', ICON.upload, uploadPick],
+      ['scan', 'Atualizar biblioteca', ICON.refresh, async () => { try { await api('scan', { method: 'POST' }); toast('Atualizando biblioteca…'); pollScan(); } catch (e) { toast(e.message); } }],
+      ['users', 'Usuários', ICON.users, () => usersSheet(), true],
+    ] : []),
+    ['me', 'Minha conta', ICON.artist, () => accountSheet(), true],
     ...(N ? [['srv', 'Servidor', ICON.server, () => settingsSheet(false), true]] : []),
     ...(N && N.batteryOk && !N.batteryOk() ? [['bat', 'Permitir tocar com a tela desligada', ICON.clock, () => N.askBattery()]] : []),
+    ['out', 'Sair', ICON.logout, logout, false, 'danger'],
   ]);
+}
+
+// ---------------- usuários ----------------
+const isAdmin = () => !!(S.user && S.user.admin);
+function avatarHtml(u, size = 30) {
+  const letter = esc((u.name || u.username || 'S').trim().charAt(0).toUpperCase() || 'S');
+  return `<div class="avatar" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.45)}px;display:grid;place-items:center;margin:0;background:hsl(${hue(u.username || u.name || 'S')},65%,62%)">${letter}</div>`;
+}
+function setUser(u) {
+  const first = !S.uid;
+  S.user = u; S.uid = u.id;
+  gstore.set('user', u);
+  // o primeiro administrador herda o histórico deste aparelho (de antes dos usuários)
+  if (first && u.admin && !gstore.get('migrated', false)) {
+    gstore.set('migrated', true);
+    for (const k of ['plays', 'recent', 'searches', 'state', 'ctxLabel', 'sort', 'autoplay', 'radioAvoid']) {
+      const v = gstore.get(k, undefined);
+      if (v !== undefined && gstore.get(ukey(k), undefined) === undefined) gstore.set(ukey(k), v);
+    }
+  }
+  const b = $('#menuBtn');
+  b.textContent = (u.name || u.username || 'S').trim().charAt(0).toUpperCase();
+  b.style.background = `hsl(${hue(u.username || u.name)},65%,62%)`;
+}
+async function logout() {
+  await pushData();
+  try { await api('logout', { method: 'POST', raw: true }); } catch {}
+  try { if (N && N.logout) N.logout(); } catch {}
+  gstore.set('user', null);
+  location.reload();
+}
+
+function formMsg(b, msg) { const e = b.querySelector('.err'); if (e) e.textContent = msg || ''; }
+
+function accountSheet() {
+  const u = S.user;
+  sheet('Minha conta', `${avatarHtml(u, 40)}<div class="meta"><h4>${esc(u.name)}</h4><div class="t2">@${esc(u.username)}${u.admin ? ' • Administrador' : ''}</div></div>`, [],
+    `<form id="accForm">
+      <label class="lbl">Seu nome</label><input type="text" id="accName" maxlength="60" value="${esc(u.name)}">
+      <label class="lbl">Trocar a senha (opcional)</label>
+      <input type="password" id="accOld" placeholder="Senha atual" autocomplete="current-password">
+      <input type="password" id="accNew" placeholder="Nova senha" autocomplete="new-password">
+      <p class="err"></p>
+      <button class="pill white" type="submit">Salvar</button>
+    </form>`, (b) => {
+      b.querySelector('#accForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const body = { name: b.querySelector('#accName').value };
+        const np = b.querySelector('#accNew').value;
+        if (np) { body.password = b.querySelector('#accOld').value; body.newPassword = np; }
+        try {
+          const nu = await api('me', { method: 'PUT', body, raw: true });
+          setUser(nu); closeSheet(); toast(np ? 'Senha trocada' : 'Conta atualizada');
+        } catch (err) { formMsg(b, err.message); }
+      };
+    });
+}
+
+async function usersSheet() {
+  let list;
+  try { list = await api('users', { raw: true }); } catch (e) { return toast(e.message); }
+  sheet('Usuários', `<div class="meta"><h4>Usuários</h4><div class="t2">Todos ouvem as mesmas músicas; cada um tem as próprias playlists e curtidas.</div></div>`, [
+    ['new', 'Novo usuário', ICON.plus, () => userFormSheet(null), true],
+    ...list.map((u) => [u.id, `${u.name}  ·  @${u.username}${u.admin ? '  ·  admin' : ''}${u.id === S.uid ? '  (você)' : ''}`, ICON.artist, () => userFormSheet(u), true]),
+  ]);
+}
+function userFormSheet(u) {
+  const isNew = !u, self = u && u.id === S.uid;
+  sheet(isNew ? 'Novo usuário' : 'Editar usuário', '', [], `<form id="uForm">
+      <label class="lbl">Nome</label><input type="text" id="uName" maxlength="60" value="${esc(u ? u.name : '')}" placeholder="Ex.: Maria">
+      <label class="lbl">Usuário (para entrar)</label>
+      <input type="text" id="uUser" maxlength="32" value="${esc(u ? u.username : '')}" placeholder="Ex.: maria" autocapitalize="off" autocorrect="off" ${isNew ? '' : 'disabled'}>
+      <label class="lbl">${isNew ? 'Senha' : 'Nova senha (deixe vazio para manter)'}</label>
+      <input type="password" id="uPass" autocomplete="new-password" ${isNew ? 'required' : ''}>
+      <label class="chk"><input type="checkbox" id="uAdmin" ${u && u.admin ? 'checked' : ''} ${self ? 'disabled' : ''}> Administrador (envia músicas e cuida dos usuários)</label>
+      <p class="err"></p>
+      <button class="pill white" type="submit">${isNew ? 'Criar usuário' : 'Salvar'}</button>
+      ${!isNew && !self ? '<button class="pill" type="button" id="uDel" style="color:var(--accent)">Apagar usuário</button>' : ''}
+    </form>`, (b) => {
+      b.querySelector('#uForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const body = { name: b.querySelector('#uName').value, admin: b.querySelector('#uAdmin').checked };
+        const pass = b.querySelector('#uPass').value;
+        if (pass) body.password = pass;
+        try {
+          if (isNew) { body.username = b.querySelector('#uUser').value; await api('users', { method: 'POST', body, raw: true }); toast('Usuário criado'); }
+          else {
+            if (self) delete body.admin;
+            const nu = await api('users/' + u.id, { method: 'PUT', body, raw: true });
+            if (self) setUser(nu);
+            toast('Usuário atualizado');
+          }
+          usersSheet();
+        } catch (err) { formMsg(b, err.message); }
+      };
+      const del = b.querySelector('#uDel');
+      if (del) del.onclick = async () => {
+        if (!window.confirm(`Apagar ${u.name}? As playlists e curtidas dessa pessoa somem (as músicas continuam).`)) return;
+        try { await api('users/' + u.id, { method: 'DELETE', raw: true }); toast('Usuário apagado'); usersSheet(); } catch (err) { formMsg(b, err.message); }
+      };
+    });
 }
 
 // ---------------- downloads (só no app) ----------------
@@ -1704,18 +1853,48 @@ $('#fileInput').addEventListener('change', (e) => {
 });
 
 // ---------------- login ----------------
-function showLogin() { $('#login').classList.remove('hidden'); $('#loginPass').focus(); }
+let authMode = 'login';
+function showLogin(mode) {
+  if (mode) authMode = mode;
+  const setup = authMode === 'setup';
+  $('#loginSub').textContent = setup ? 'Bem-vindo! Crie o administrador do Sonora.' : 'Entre com seu usuário';
+  $('#loginName').classList.toggle('hidden', !setup);
+  $('#loginPass2').classList.toggle('hidden', !setup);
+  $('#loginPass').autocomplete = setup ? 'new-password' : 'current-password';
+  $('#loginBtn').textContent = setup ? 'Criar e entrar' : 'Entrar';
+  $('#login').classList.remove('hidden');
+  setTimeout(() => (setup ? $('#loginName') : $('#loginUser')).focus(), 50);
+}
 $('#loginForm').onsubmit = async (e) => {
   e.preventDefault();
+  const err = $('#loginErr');
+  err.textContent = '';
+  const username = $('#loginUser').value.trim(), password = $('#loginPass').value;
   try {
-    await api('login', { method: 'POST', body: { password: $('#loginPass').value } });
-    $('#login').classList.add('hidden'); start();
-  } catch (err) { $('#loginErr').textContent = err.message === 'login' ? '' : err.message; }
+    let r;
+    if (authMode === 'setup') {
+      if (password !== $('#loginPass2').value) { err.textContent = 'As senhas não são iguais'; return; }
+      r = await api('setup', { method: 'POST', body: { name: $('#loginName').value, username, password }, raw: true });
+    } else {
+      r = await api('login', { method: 'POST', body: { username, password }, raw: true });
+    }
+    if (S.uid && S.uid !== r.user.id) { gstore.set('user', r.user); return location.reload(); }
+    setUser(r.user);
+    $('#login').classList.add('hidden');
+    $('#loginPass').value = ''; $('#loginPass2').value = '';
+    if (!started) start();
+    else refreshLibrary();
+    pullData();
+  } catch (e2) { err.textContent = e2.message; }
 };
+$('#loginSrv').onclick = () => { if (N) settingsSheet(true); };
 
 // ---------------- início ----------------
+let started = false;
 async function start() {
+  started = true;
   S.sort = store.get('sort', 'recent');
+  S.autoplay = store.get('autoplay', true);
   if (N) {
     try { applyDownloads(N.downloads()); } catch {}
     // abre na hora com a biblioteca guardada no celular e a última música; atualiza com o servidor em seguida
@@ -1742,12 +1921,20 @@ async function start() {
     }
   }
 }
+// quem está usando? (no app, abre na hora com o último usuário e confere com o servidor em seguida)
+function afterAuth(a) {
+  if (!a) { if (!started) { if (S.user) start(); else showLogin('login'); } return; } // sem conexão
+  if (a.setup) return showLogin('setup');
+  if (!a.user) return showLogin('login');
+  if (S.uid && S.uid !== a.user.id) { gstore.set('user', a.user); return location.reload(); }
+  setUser(a.user);
+  if (!started) start();
+  pullData();
+}
 (async () => {
-  if (!N) {
-    try {
-      const a = await fetch('api/auth').then((r) => r.json());
-      if (a.required && !a.ok) return showLogin();
-    } catch {}
-  }
-  start();
+  const u = gstore.get('user', null);
+  if (u && u.id) setUser(u);
+  const authP = api('auth', { raw: true }).catch(() => null);
+  if (N && S.user) start();
+  afterAuth(await authP);
 })();

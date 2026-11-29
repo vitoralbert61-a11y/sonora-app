@@ -1,5 +1,5 @@
 // Sonora — player de música caseiro
-// Lê as músicas de MUSIC_DIR, guarda biblioteca/playlists/capas em DATA_DIR
+// Lê as músicas de MUSIC_DIR, guarda biblioteca/capas/usuários/playlists em DATA_DIR
 // e serve a interface web + uma API simples.
 
 import express from 'express';
@@ -16,7 +16,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4600);
 const MUSIC_DIR = path.resolve(process.env.MUSIC_DIR || '/music');
 const DATA_DIR = path.resolve(process.env.DATA_DIR || '/data');
-const APP_PASSWORD = process.env.APP_PASSWORD || '';
 const SCAN_INTERVAL_MIN = Number(process.env.SCAN_INTERVAL_MIN || 30);
 const UPLOAD_SUBDIR = process.env.UPLOAD_SUBDIR || 'Enviadas';
 
@@ -25,7 +24,6 @@ const COVER_NAMES = ['cover', 'folder', 'front', 'album', 'capa'];
 const IMG_EXT = ['.jpg', '.jpeg', '.png', '.webp'];
 
 const LIB_FILE = path.join(DATA_DIR, 'library.json');
-const PL_FILE = path.join(DATA_DIR, 'playlists.json');
 const COVER_DIR = path.join(DATA_DIR, 'covers');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -179,31 +177,205 @@ async function getCover(track) {
   return null;
 }
 
-// ---------- playlists ----------
-let playlists = readJSON(PL_FILE, []);
-const savePlaylists = () => writeJSON(PL_FILE, playlists);
+// ---------- usuários ----------
+// users.json: [{ id, username, name, admin, salt, hash, ver, createdAt }]
+// Cada usuário tem a própria pasta em DATA_DIR/users/<id> com playlists.json e data.json (gostos/histórico).
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+const USERS_DIR = path.join(DATA_DIR, 'users');
+fs.mkdirSync(USERS_DIR, { recursive: true });
+let users = readJSON(USERS_FILE, []);
+const saveUsers = () => writeJSON(USERS_FILE, users);
+
+// segredo que assina as sessões (gerado uma vez e guardado)
+const SECRET_FILE = path.join(DATA_DIR, 'secret.key');
+let SECRET;
+try { SECRET = fs.readFileSync(SECRET_FILE, 'utf8').trim(); } catch { SECRET = ''; }
+if (SECRET.length < 32) { SECRET = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(SECRET_FILE, SECRET, { mode: 0o600 }); }
+
+const hashPass = (pass, salt) => crypto.scryptSync(String(pass), salt, 64).toString('hex');
+function checkPass(u, pass) {
+  const h = Buffer.from(hashPass(pass, u.salt), 'hex');
+  const ref = Buffer.from(u.hash, 'hex');
+  return h.length === ref.length && crypto.timingSafeEqual(h, ref);
+}
+function setPass(u, pass) { u.salt = crypto.randomBytes(16).toString('hex'); u.hash = hashPass(pass, u.salt); u.ver = (u.ver || 0) + 1; }
+const publicUser = (u) => ({ id: u.id, username: u.username, name: u.name, admin: !!u.admin });
+const cleanUsername = (s) => String(s || '').trim().toLowerCase();
+const validUsername = (s) => /^[a-z0-9._-]{2,32}$/.test(s);
+const validPass = (p) => typeof p === 'string' && p.length >= 4 && p.length <= 200;
+const userDir = (u) => { const d = path.join(USERS_DIR, u.id); fs.mkdirSync(d, { recursive: true }); return d; };
+
+// sessão = id do usuário + versão da senha + validade, assinados (trocar a senha derruba as sessões antigas)
+const SESSION_DAYS = 365;
+function makeToken(u) {
+  const body = `${u.id}.${u.ver || 0}.${Date.now() + SESSION_DAYS * 864e5}`;
+  const sig = crypto.createHmac('sha256', SECRET).update(body).digest('hex').slice(0, 40);
+  return `${body}.${sig}`;
+}
+function userFromReq(req) {
+  const m = (req.headers.cookie || '').match(/(?:^|;\s*)sonora=([^;]+)/);
+  if (!m) return null;
+  const parts = decodeURIComponent(m[1]).split('.');
+  if (parts.length !== 4) return null;
+  const [id, ver, exp, sig] = parts;
+  const good = crypto.createHmac('sha256', SECRET).update(`${id}.${ver}.${exp}`).digest('hex').slice(0, 40);
+  if (sig.length !== good.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return null;
+  if (Date.now() > Number(exp)) return null;
+  const u = users.find((x) => x.id === id);
+  if (!u || String(u.ver || 0) !== ver) return null;
+  return u;
+}
+function setSession(res, u) {
+  res.setHeader('Set-Cookie', `sonora=${makeToken(u)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`);
+}
+
+// trava tentativas de senha em sequência (10 erros em 5 minutos por endereço)
+const attempts = new Map();
+function tooMany(ip) {
+  const a = attempts.get(ip);
+  return !!a && a.n >= 10 && Date.now() - a.t < 5 * 60 * 1000;
+}
+function failed(ip) {
+  const a = attempts.get(ip);
+  if (!a || Date.now() - a.t > 5 * 60 * 1000) attempts.set(ip, { n: 1, t: Date.now() });
+  else a.n++;
+}
+
+// ---------- playlists e dados de cada usuário ----------
+const plCache = new Map();
+function getPlaylists(u) {
+  if (!plCache.has(u.id)) plCache.set(u.id, readJSON(path.join(userDir(u), 'playlists.json'), []));
+  return plCache.get(u.id);
+}
+const savePlaylists = (u) => writeJSON(path.join(userDir(u), 'playlists.json'), getPlaylists(u));
 
 // ---------- app ----------
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '1mb' }));
+app.set('trust proxy', true);
+app.use(express.json({ limit: '2mb' }));
 
-// Senha opcional (APP_PASSWORD). Sem senha, o acesso é livre (bom atrás do Tailscale).
-const TOKEN = APP_PASSWORD ? crypto.createHmac('sha256', APP_PASSWORD).update('sonora').digest('hex') : '';
-function hasToken(req) {
-  const m = (req.headers.cookie || '').match(/(?:^|;\s*)sonora=([a-f0-9]+)/);
-  return !!m && m[1] === TOKEN;
-}
+// estado do acesso: precisa criar o administrador? quem está logado?
+app.get('/api/auth', (req, res) => {
+  const u = userFromReq(req);
+  res.json({ setup: users.length === 0, user: u ? publicUser(u) : null });
+});
+
+// primeiro acesso: cria o administrador e herda as playlists que já existiam
+app.post('/api/setup', async (req, res) => {
+  if (users.length) return res.status(409).json({ error: 'O administrador já foi criado' });
+  const b = req.body || {};
+  const username = cleanUsername(b.username);
+  const name = String(b.name || '').trim().slice(0, 60) || username;
+  if (!validUsername(username)) return res.status(400).json({ error: 'Usuário: 2 a 32 letras/números, sem espaços' });
+  if (!validPass(b.password)) return res.status(400).json({ error: 'A senha precisa ter pelo menos 4 caracteres' });
+  const u = { id: sha(username + Date.now() + Math.random()), username, name, admin: true, createdAt: new Date().toISOString() };
+  setPass(u, b.password);
+  users.push(u);
+  await saveUsers();
+  const oldPl = path.join(DATA_DIR, 'playlists.json');
+  if (fs.existsSync(oldPl)) {
+    await fsp.copyFile(oldPl, path.join(userDir(u), 'playlists.json'));
+    await fsp.rename(oldPl, oldPl + '.migrado');
+  }
+  log(`Administrador criado: ${username}`);
+  setSession(res, u);
+  res.json({ user: publicUser(u) });
+});
+
 app.post('/api/login', (req, res) => {
-  if (!APP_PASSWORD) return res.json({ ok: true });
-  if ((req.body && req.body.password) !== APP_PASSWORD) return res.status(401).json({ error: 'Senha incorreta' });
-  res.setHeader('Set-Cookie', `sonora=${TOKEN}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`);
+  const ip = req.ip || '';
+  if (tooMany(ip)) return res.status(429).json({ error: 'Muitas tentativas. Espere alguns minutos.' });
+  const b = req.body || {};
+  const u = users.find((x) => x.username === cleanUsername(b.username));
+  if (!u || !checkPass(u, b.password || '')) {
+    failed(ip);
+    return res.status(401).json({ error: 'Usuário ou senha incorretos' });
+  }
+  attempts.delete(ip);
+  setSession(res, u);
+  res.json({ user: publicUser(u) });
+});
+
+app.post('/api/logout', (req, res) => {
+  res.setHeader('Set-Cookie', 'sonora=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
   res.json({ ok: true });
 });
-app.get('/api/auth', (req, res) => res.json({ required: !!APP_PASSWORD, ok: !APP_PASSWORD || hasToken(req) }));
+
+// daqui para baixo precisa estar logado
 app.use('/api', (req, res, next) => {
-  if (!APP_PASSWORD || hasToken(req)) return next();
-  res.status(401).json({ error: 'Faça login' });
+  const u = userFromReq(req);
+  if (!u) return res.status(401).json({ error: users.length ? 'Faça login' : 'Crie o administrador' });
+  req.user = u;
+  next();
+});
+const adminOnly = (req, res, next) => (req.user.admin ? next() : res.status(403).json({ error: 'Só o administrador pode fazer isso' }));
+
+// ---- minha conta ----
+app.get('/api/me', (req, res) => res.json(publicUser(req.user)));
+app.put('/api/me', async (req, res) => {
+  const u = req.user, b = req.body || {};
+  if (typeof b.name === 'string' && b.name.trim()) u.name = b.name.trim().slice(0, 60);
+  if (b.newPassword) {
+    if (!checkPass(u, b.password || '')) return res.status(400).json({ error: 'Senha atual incorreta' });
+    if (!validPass(b.newPassword)) return res.status(400).json({ error: 'A nova senha precisa ter pelo menos 4 caracteres' });
+    setPass(u, b.newPassword);
+  }
+  await saveUsers();
+  setSession(res, u); // a sessão deste aparelho continua valendo
+  res.json(publicUser(u));
+});
+// gostos e histórico (mais tocadas, ouvir de novo, buscas): seguem a pessoa em qualquer aparelho
+app.get('/api/me/data', (req, res) => res.json(readJSON(path.join(userDir(req.user), 'data.json'), {})));
+app.put('/api/me/data', async (req, res) => {
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  await writeJSON(path.join(userDir(req.user), 'data.json'), b);
+  res.json({ ok: true });
+});
+
+// ---- usuários (só administrador) ----
+app.get('/api/users', adminOnly, (req, res) => res.json(users.map(publicUser)));
+app.post('/api/users', adminOnly, async (req, res) => {
+  const b = req.body || {};
+  const username = cleanUsername(b.username);
+  if (!validUsername(username)) return res.status(400).json({ error: 'Usuário: 2 a 32 letras/números, sem espaços' });
+  if (users.some((x) => x.username === username)) return res.status(409).json({ error: 'Esse usuário já existe' });
+  if (!validPass(b.password)) return res.status(400).json({ error: 'A senha precisa ter pelo menos 4 caracteres' });
+  const u = { id: sha(username + Date.now() + Math.random()), username, name: String(b.name || '').trim().slice(0, 60) || username, admin: !!b.admin, createdAt: new Date().toISOString() };
+  setPass(u, b.password);
+  users.push(u);
+  await saveUsers();
+  log(`Usuário criado: ${username}${u.admin ? ' (admin)' : ''}`);
+  res.json(publicUser(u));
+});
+app.put('/api/users/:id', adminOnly, async (req, res) => {
+  const u = users.find((x) => x.id === req.params.id);
+  if (!u) return res.status(404).json({ error: 'Usuário não encontrado' });
+  const b = req.body || {};
+  if (typeof b.name === 'string' && b.name.trim()) u.name = b.name.trim().slice(0, 60);
+  if (typeof b.admin === 'boolean' && b.admin !== !!u.admin) {
+    if (!b.admin && users.filter((x) => x.admin).length === 1) return res.status(400).json({ error: 'Precisa sobrar pelo menos um administrador' });
+    u.admin = b.admin;
+  }
+  if (b.password) {
+    if (!validPass(b.password)) return res.status(400).json({ error: 'A senha precisa ter pelo menos 4 caracteres' });
+    setPass(u, b.password);
+  }
+  await saveUsers();
+  if (u.id === req.user.id) setSession(res, u);
+  res.json(publicUser(u));
+});
+app.delete('/api/users/:id', adminOnly, async (req, res) => {
+  const u = users.find((x) => x.id === req.params.id);
+  if (!u) return res.status(404).json({ error: 'Usuário não encontrado' });
+  if (u.id === req.user.id) return res.status(400).json({ error: 'Você não pode apagar a si mesmo' });
+  if (u.admin && users.filter((x) => x.admin).length === 1) return res.status(400).json({ error: 'Precisa sobrar pelo menos um administrador' });
+  users = users.filter((x) => x.id !== u.id);
+  await saveUsers();
+  plCache.delete(u.id);
+  await fsp.rm(path.join(USERS_DIR, u.id), { recursive: true, force: true });
+  log(`Usuário apagado: ${u.username}`);
+  res.json({ ok: true });
 });
 
 app.get('/api/library', (req, res) => {
@@ -211,7 +383,7 @@ app.get('/api/library', (req, res) => {
 });
 
 app.get('/api/scan', (req, res) => res.json(scan));
-app.post('/api/scan', (req, res) => { runScan(); res.json({ started: true }); });
+app.post('/api/scan', adminOnly, (req, res) => { runScan(); res.json({ started: true }); });
 
 app.get('/api/stream/:id', (req, res) => {
   const t = byId.get(req.params.id);
@@ -239,32 +411,35 @@ app.get('/api/cover/:id', async (req, res) => {
   } catch { res.status(404).end(); }
 });
 
-app.get('/api/playlists', (req, res) => res.json(playlists));
+// ---- playlists (de cada usuário) ----
+app.get('/api/playlists', (req, res) => res.json(getPlaylists(req.user)));
 app.post('/api/playlists', async (req, res) => {
   const name = String((req.body && req.body.name) || '').trim().slice(0, 100);
   if (!name) return res.status(400).json({ error: 'Dê um nome à playlist' });
   const pl = { id: sha(name + Date.now() + Math.random()), name, trackIds: [], createdAt: new Date().toISOString() };
-  playlists.push(pl);
-  await savePlaylists();
+  getPlaylists(req.user).push(pl);
+  await savePlaylists(req.user);
   res.json(pl);
 });
 app.put('/api/playlists/:id', async (req, res) => {
-  const pl = playlists.find((p) => p.id === req.params.id);
+  const pl = getPlaylists(req.user).find((p) => p.id === req.params.id);
   if (!pl) return res.status(404).json({ error: 'Playlist não encontrada' });
   const b = req.body || {};
   if (typeof b.name === 'string' && b.name.trim()) pl.name = b.name.trim().slice(0, 100);
   if (Array.isArray(b.trackIds)) pl.trackIds = b.trackIds.filter((x) => typeof x === 'string');
   if (Array.isArray(b.add)) for (const id of b.add) if (typeof id === 'string') pl.trackIds.push(id);
-  await savePlaylists();
+  await savePlaylists(req.user);
   res.json(pl);
 });
 app.delete('/api/playlists/:id', async (req, res) => {
-  playlists = playlists.filter((p) => p.id !== req.params.id);
-  await savePlaylists();
+  const list = getPlaylists(req.user);
+  const i = list.findIndex((p) => p.id === req.params.id);
+  if (i >= 0) list.splice(i, 1);
+  await savePlaylists(req.user);
   res.json({ ok: true });
 });
 
-// Upload pelo navegador → MUSIC_DIR/Enviadas/<Artista - Álbum ou nome do arquivo>
+// Upload pelo navegador → MUSIC_DIR/Enviadas/<nome do arquivo> (só administrador)
 const upload = multer({
   storage: multer.diskStorage({
     destination: (req, file, cb) => {
@@ -280,9 +455,9 @@ const upload = multer({
   fileFilter: (req, file, cb) => cb(null, AUDIO_EXT.has(path.extname(file.originalname).toLowerCase())),
   limits: { fileSize: 1024 * 1024 * 1024 },
 });
-app.post('/api/upload', upload.array('files', 200), (req, res) => {
+app.post('/api/upload', adminOnly, upload.array('files', 200), (req, res) => {
   const n = (req.files || []).length;
-  log(`Upload: ${n} arquivo(s)`);
+  log(`Upload de ${req.user.username}: ${n} arquivo(s)`);
   if (n) runScan();
   res.json({ received: n });
 });

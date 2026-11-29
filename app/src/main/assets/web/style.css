@@ -394,3 +394,15 @@ body:not(.playing) .full .cover.xl.swap { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* usuários */
+.login-sub { margin: -4px 0 6px; color: var(--muted); text-align: center; }
+.login .pill.native-only { background: transparent; color: var(--muted); height: 36px; }
+.sheet { z-index: 60; }
+.toast { z-index: 70; }
+.chk { display: flex; align-items: center; gap: 10px; margin: 14px 2px 4px; font-size: 14px; color: var(--text); }
+.chk input { width: 20px; height: 20px; accent-color: #3ea6ff; flex: none; }
+.sheet input[type=password] { width: 100%; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; margin: 6px 0; outline: none; }
+.sheet input[type=password]:focus { border-color: #fff; }
+.sheet input:disabled { opacity: .55; }
+.sheet .err { margin: 6px 2px 0; font-size: 14px; }

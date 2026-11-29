@@ -41,6 +41,7 @@ public final class Server {
     public String home() { return sp.getString("home", DEFAULT_HOME); }
     public String remote() { return sp.getString("remote", ""); }
     public String cookie() { return sp.getString("cookie", ""); }
+    public void clearCookie() { sp.edit().remove("cookie").apply(); }
     public String activeOrEmpty() { String a = active; return a == null ? "" : a; }
 
     public void setConfig(String home, String remote) {
