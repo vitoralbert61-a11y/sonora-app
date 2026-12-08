@@ -575,6 +575,40 @@ app.post('/api/upload', adminOnly, newBatch, upload.array('files', 200), async (
   res.json({ batch: req.batch, received: items.length, items, styles: selectableStyles() });
 });
 
+// corrigir o estilo: move as músicas para a pasta do estilo certo (e atualiza as playlists de todos com os novos IDs)
+app.post('/api/tracks/style', adminOnly, async (req, res) => {
+  const b = req.body || {};
+  const st = String(b.style || '');
+  if (!Estilos.STYLE_NAME[st]) return res.status(400).json({ error: 'Estilo inválido' });
+  const ids = Array.isArray(b.ids) ? b.ids.filter((x) => typeof x === 'string').slice(0, 500) : [];
+  const moved = {};
+  const styleDir = await styleFolder(st);
+  for (const id of ids) {
+    const t = byId.get(id);
+    if (!t) continue;
+    let abs;
+    try { abs = safeMusicPath(t.path); } catch { continue; }
+    if (!fs.existsSync(abs)) continue;
+    // já está dentro da pasta desse estilo: não precisa mover
+    if (abs.startsWith(styleDir + path.sep)) continue;
+    const dest = await moveFile(abs, await targetDir(styleDir, t.albumArtist || t.artist), path.basename(abs));
+    moved[id] = sha(path.relative(MUSIC_DIR, dest));
+    // a capa ao lado (cover.jpg) fica onde estava; a embutida no arquivo vai junto
+  }
+  if (Object.keys(moved).length) {
+    // playlists de todos os usuários passam a apontar para os novos IDs
+    for (const u of users) {
+      const list = getPlaylists(u);
+      let changed = false;
+      for (const p of list) p.trackIds = p.trackIds.map((x) => (moved[x] ? ((changed = true), moved[x]) : x));
+      if (changed) await savePlaylists(u);
+    }
+    log(`Estilo corrigido por ${req.user.username}: ${Object.keys(moved).length} música(s) → ${styleName(st)}`);
+    runScan();
+  }
+  res.json({ moved, style: st, styleName: styleName(st) });
+});
+
 app.post('/api/upload/commit', adminOnly, async (req, res) => {
   const b = req.body || {};
   const dir = batchPath(b.batch);

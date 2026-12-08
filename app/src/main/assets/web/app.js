@@ -160,26 +160,30 @@ function img(id, cls = '', extra = '') {
 // Aqui cada música ganha um ESTILO limpo, usado na reprodução automática, nos mixes e nos chips de gênero.
 // Ordem de prioridade: lista de artistas (estilos-artistas.js) → "MC ..." = funk → nome da pasta → nome do álbum
 // → tag de gênero (+ ano) → palavras do título ("montagem", "slowed"...) → estilo mais comum do artista.
-const { STYLES, STYLE_NAME, STYLE_NEAR, styleText, styleFromArtist, styleFromTitle, styleFromTag, styleFromName, styleOf } = window.Estilos;
+const { STYLES, STYLE_NAME, STYLE_NEAR, styleText, styleFromArtist, styleFromTitle, styleFromTag, styleFromName, styleOf, styleInfo, artistParts } = window.Estilos;
 function computeStyles(tracks) {
   const byArtist = new Map();
+  const over = store.get('styleFix', {}); // estilos corrigidos pela pessoa (no menu da música)
   for (const t of tracks) {
-    const s = styleOf(t);
-    t._style = s;
+    const info = over[t.id] && STYLE_NAME[over[t.id]] ? { style: over[t.id], src: 'user' } : styleInfo(t);
+    const s = info.style;
+    t._style = s; t._styleSrc = info.src;
     if (s) {
-      const key = t.albumArtist || t.artist;
-      for (const a of new Set([t.artist, key])) {
+      // artista e pasta contam mais para decidir "o estilo do artista"
+      const w = info.src === 'artist' || info.src === 'folder' || info.src === 'user' ? 3 : 1;
+      for (const a of new Set([t.artist, t.albumArtist, ...artistParts(t.artist)].filter(Boolean))) {
         if (!byArtist.has(a)) byArtist.set(a, new Map());
-        const m = byArtist.get(a); m.set(s, (m.get(s) || 0) + 1);
+        const m = byArtist.get(a); m.set(s, (m.get(s) || 0) + w);
       }
     }
   }
   // músicas sem nada: herdam o estilo mais comum do artista
   const top = (m) => [...m.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  S.artistStyle = new Map([...byArtist].map(([a, m]) => [a, top(m)]));
   for (const t of tracks) {
     if (t._style) continue;
-    const m = byArtist.get(t.artist) || byArtist.get(t.albumArtist);
-    if (m) t._style = top(m);
+    const m = byArtist.get(t.artist) || byArtist.get(t.albumArtist) || artistParts(t.artist).map((p) => byArtist.get(p)).find(Boolean);
+    if (m) { t._style = top(m); t._styleSrc = 'inherit'; }
   }
   S.byStyle = new Map();
   for (const t of tracks) if (t._style) { if (!S.byStyle.has(t._style)) S.byStyle.set(t._style, []); S.byStyle.get(t._style).push(t.id); }
@@ -978,6 +982,11 @@ function trackMenu(id, opts = {}) {
   if (N) items.push(S.downloads.has(id)
     ? ['undl', 'Remover download', ICON.dlDone, () => { N.removeDownload(id); toast('Download removido'); }]
     : ['dl', 'Baixar', ICON.dl, () => download([id])]);
+  const radioSt = S.autoFrom >= 0 ? [...radioProfile().share.keys()][0] : null;
+  if (radioSt && S.queue.indexOf(id, S.autoFrom) >= 0) {
+    items.push(['nofit', `Não tocar ${t.artist} no mix de ${STYLE_NAME[radioSt]}`, ICON.remove, () => notThisStyle(t, radioSt)]);
+  }
+  items.push(['style', `Estilo: ${STYLE_NAME[t._style] || 'sem estilo'} — corrigir`, ICON.eq, () => fixStyleSheet(t), true]);
   items.push(['album', 'Ir para o álbum', ICON.album, () => goFromLayer({ type: 'album', key: t._album })]);
   items.push(['artist', 'Ir para o artista', ICON.artist, () => goFromLayer({ type: 'artist', name: t.artist })]);
   if (opts.playlist) {
@@ -990,6 +999,56 @@ function trackMenu(id, opts = {}) {
     }]);
   }
   sheet(t.title, head, items);
+}
+
+function notThisStyle(t, st) {
+  blockInStyle(st, t.artist);
+  const from = Math.max(S.autoFrom, S.index + 1);
+  for (let i = S.queue.length - 1; i >= from; i--) {
+    if (S.byId.get(S.queue[i])?.artist === t.artist) { if (N) N.removeItem(i); S.queue.splice(i, 1); }
+  }
+  if (S.queue[S.index] === t.id && S.index >= S.autoFrom) next();
+  extendQueue(); renderPanel(); saveState();
+  toast(`Ok, ${t.artist} não entra mais no mix de ${STYLE_NAME[st]}`);
+}
+// corrigir o estilo de uma música: administrador move o arquivo para a pasta certa (vale para todos);
+// os outros usuários corrigem só para si
+function fixStyleSheet(t) {
+  const opts = STYLES.filter(([id, name]) => name).map(([id, name]) => `<option value="${id}" ${t._style === id ? 'selected' : ''}>${esc(name)}</option>`).join('');
+  sheet('Estilo da música', `${img(t.id)}<div class="meta"><div class="t1">${esc(t.title)}</div><div class="t2">${esc(t.artist)} • hoje: ${esc(STYLE_NAME[t._style] || 'sem estilo')}</div></div>`, [],
+    `<form id="fixForm" class="sheet-pad">
+      <label class="lbl">Estilo certo</label><select id="fixSel">${opts}</select>
+      <label class="chk"><input type="checkbox" id="fixArtist" checked> Todas as músicas de ${esc(t.artist)}</label>
+      <p class="t2">${isAdmin() ? 'O arquivo vai para a pasta desse estilo no servidor (vale para todos os usuários).' : 'A correção vale para você.'}</p>
+      <p class="err"></p>
+      <button class="pill white" type="submit">Salvar</button>
+    </form>`, (b) => {
+      b.querySelector('#fixForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const st = b.querySelector('#fixSel').value;
+        const all = b.querySelector('#fixArtist').checked;
+        const ids = all ? (S.artistByName.get(t.artist)?.ids || [t.id]) : [t.id];
+        const fix = store.get('styleFix', {});
+        for (const id of ids) fix[id] = st;
+        store.set('styleFix', fix);
+        if (isAdmin()) {
+          try {
+            const r = await api('tracks/style', { method: 'POST', body: { ids, style: st } });
+            // o arquivo mudou de pasta: a correção passa a valer pela pasta (e pelos novos IDs)
+            const f2 = store.get('styleFix', {});
+            for (const [oldId, newId] of Object.entries(r.moved || {})) { delete f2[oldId]; f2[newId] = st; }
+            store.set('styleFix', f2);
+            toast(`${plural(Object.keys(r.moved || {}).length, 'música movida', 'músicas movidas')} para ${STYLE_NAME[st]}`);
+            closeSheet();
+            pollScan();
+            return;
+          } catch (err) { formMsg(b, err.message); return; }
+        }
+        indexLibrary(S.allTracks.length ? (S.offline ? S.allTracks.filter((x) => S.downloads.has(x.id)) : S.allTracks) : S.tracks);
+        closeSheet(); render();
+        toast(`Agora ${ids.length > 1 ? 'são' : 'é'} ${STYLE_NAME[st]}`);
+      };
+    });
 }
 
 function addToPlaylistSheet(ids) {
@@ -1217,11 +1276,32 @@ function avoidArtist(name) {
   store.set('radioAvoid', a);
 }
 
+// "não combina": artistas que a pessoa tirou de um estilo (pelo menu ou pulando 2 vezes)
+function styleBlocked(st) {
+  const all = store.get('styleBlock', {}), now = Date.now(), out = new Set();
+  for (const [a, until] of Object.entries(all[st] || {})) if (until > now) out.add(a);
+  return out;
+}
+function blockInStyle(st, artist, days = 60) {
+  const all = store.get('styleBlock', {});
+  (all[st] = all[st] || {})[artist] = Date.now() + days * 864e5;
+  store.set('styleBlock', all);
+}
+/** A música combina com o estilo do rádio? Estilo igual e, se ele veio de pista fraca (tag/título), o artista tem que ser desse estilo. */
+function fitsStyle(t, st, blocked) {
+  if (!t || t._style !== st) return false;
+  if (blocked && blocked.has(t.artist)) return false;
+  if (['artist', 'folder', 'user'].includes(t._styleSrc)) return true;
+  const main = S.artistStyle && (S.artistStyle.get(t.artist) || S.artistStyle.get(t.albumArtist));
+  return !main || main === st;
+}
 function radioFor(exclude, n) {
   const P = radioProfile();
   const avoid = radioAvoid();
   const offlineOk = (id) => !N || !S.offline || S.downloads.has(id);
-  const ok = (id, ex) => !ex.has(id) && offlineOk(id) && !avoid.has(S.byId.get(id)?.artist);
+  const blockedBy = new Map([...P.share.keys()].map((st) => [st, styleBlocked(st)]));
+  const fits = (id) => { const t = S.byId.get(id); return !P.share.size || [...P.share.keys()].some((st) => fitsStyle(t, st, blockedBy.get(st))); };
+  const ok = (id, ex) => !ex.has(id) && offlineOk(id) && !avoid.has(S.byId.get(id)?.artist) && fits(id);
   // dentro do estilo, prefere a mesma época (pesos, não regra fixa)
   const decTot = [...P.decades.values()].reduce((a, b) => a + b, 0);
   const eraW = (t) => {
@@ -1254,12 +1334,16 @@ function radioFor(exclude, n) {
     }
   };
   fill(exclude);
-  // estilo pequeno: repete músicas mais antigas da fila antes de trocar de estilo
-  if (out.length < n) fill(new Set(S.queue.slice(-12)));
-  // ainda falta? estilos vizinhos (ex.: flashback → pop antigo)
-  if (out.length < n && P.share.size) {
+  // estilo pequeno: repete músicas do mesmo estilo (as que tocaram há mais tempo) antes de pensar em outro estilo
+  if (out.length < n) fill(new Set(S.queue.slice(-Math.min(40, Math.max(8, Math.floor(stylePoolSize(P) * 0.5))))));
+  if (out.length < n) fill(new Set(S.queue.slice(-6)));
+  // só usa estilos vizinhos quando o estilo quase não tem músicas (menos de 12)
+  if (out.length < n && P.share.size && stylePoolSize(P) < 12) {
     const near = [...new Set([...P.share.keys()].flatMap((s) => STYLE_NEAR[s] || []))].filter((s) => !P.share.has(s));
-    for (const s of near) push(weighted((S.byStyle.get(s) || []).filter((id) => ok(id, exclude)), n));
+    for (const s of near) {
+      const bl = styleBlocked(s);
+      push(weighted((S.byStyle.get(s) || []).filter((id) => !exclude.has(id) && offlineOk(id) && fitsStyle(S.byId.get(id), s, bl)), n));
+    }
   }
   // mistura sem deixar duas do mesmo artista seguidas quando possível
   let res = shuffleArr(out);
@@ -1270,6 +1354,11 @@ function radioFor(exclude, n) {
     }
   }
   return res.slice(0, n);
+}
+function stylePoolSize(P) {
+  let n = 0;
+  for (const st of P.share.keys()) { const bl = styleBlocked(st); n += (S.byStyle.get(st) || []).filter((id) => fitsStyle(S.byId.get(id), st, bl)).length; }
+  return n;
 }
 function radioStyleText() {
   const P = radioProfile();
@@ -1298,6 +1387,15 @@ function trackChanged(newId) {
     const t = S.byId.get(p.id);
     if (t) {
       avoidArtist(t.artist);
+      // pulou 2 vezes o mesmo artista no rádio de um estilo: ele sai desse estilo
+      const st = [...radioProfile().share.keys()][0];
+      if (st) {
+        const sk = store.get('styleSkips', {});
+        const k = st + '|' + t.artist;
+        sk[k] = (sk[k] || 0) + 1;
+        if (sk[k] >= 2) { blockInStyle(st, t.artist); delete sk[k]; }
+        store.set('styleSkips', sk);
+      }
       // tira da fila as próximas automáticas desse artista
       const from = Math.max(S.autoFrom, S.index + 1);
       let removed = 0;

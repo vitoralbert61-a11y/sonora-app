@@ -51,13 +51,17 @@
   const ARTIST_STYLE = new Map();
   for (const [st, names] of Object.entries(ESTILO_ARTISTAS || {})) for (const n of names) if (artistKey(n)) ARTIST_STYLE.set(artistKey(n), st);
   /** Estilo pelo artista: nome completo, depois só o primeiro artista ("Mc Livinho, DJ LK" → "Mc Livinho"). */
+  // separa parcerias: "Teto & Matuê", "Teto x Wiu", "Teto, Matuê", "Teto feat. Fulano", "Teto part. Fulano"
+  const SPLIT = /\s*(?:[,，;/+&]|\s(?:x|X|vs\.?|feat\.?|ft\.?|part\.?|participacao|participação|com|with|e)\s)\s*/;
+  function artistParts(artist) { return String(artist || '').split(SPLIT).map((p) => p.trim()).filter(Boolean); }
   function styleFromArtist(artist) {
     if (!artist) return null;
     const full = ARTIST_STYLE.get(artistKey(artist));
     if (full) return full;
-    const first = artistKey(String(artist).split(/[,，]| feat\.? | ft\.? /i)[0]);
-    if (ARTIST_STYLE.has(first)) return ARTIST_STYLE.get(first);
-    if (/^m ?c /.test(first)) return 'funk'; // MC Fulano
+    // procura cada artista da parceria, na ordem (o principal primeiro)
+    const parts = artistParts(artist);
+    for (const p of parts) { const st = ARTIST_STYLE.get(artistKey(p)); if (st) return st; }
+    if (parts.length && /^m ?c /.test(artistKey(parts[0]))) return 'funk'; // MC Fulano
     return null;
   }
   /** Estilo por palavras do título (para músicas novas de artistas que não estão na lista). */
@@ -99,18 +103,21 @@
     return null;
   }
 
-  /** Estilo de uma música só pelos dados dela (artista → pastas → álbum → tag → título). */
-  function styleOf(t) {
+  /** Estilo de uma música e de onde ele veio: artista e pasta são fontes fortes; álbum, tag e título são fracas. */
+  function styleInfo(t) {
     let s = styleFromArtist(t.artist) || styleFromArtist(t.albumArtist);
+    if (s) return { style: s, src: 'artist' };
     const dirs = t.path && t.path.includes('/') ? t.path.split('/').slice(0, -1) : [];
-    if (!s) for (const d of dirs) { s = styleFromName(d); if (s) break; }
-    if (!s && t.album) s = styleFromName(t.album);
-    if (!s) s = styleFromTag(t.genre, t.year);
-    if (!s) s = styleFromTitle(t.title);
-    return s || null;
+    for (const d of dirs) { s = styleFromName(d); if (s) return { style: s, src: 'folder' }; }
+    if (t.album && (s = styleFromName(t.album))) return { style: s, src: 'album' };
+    if ((s = styleFromTag(t.genre, t.year))) return { style: s, src: 'tag' };
+    if ((s = styleFromTitle(t.title))) return { style: s, src: 'title' };
+    return { style: null, src: null };
   }
+  /** Estilo de uma música só pelos dados dela (artista → pastas → álbum → tag → título). */
+  function styleOf(t) { return styleInfo(t).style; }
 
-  const api = { STYLES, STYLE_NAME, STYLE_NEAR, styleText, artistKey, styleFromArtist, styleFromTitle, styleFromTag, styleFromName, styleOf, norm };
+  const api = { STYLES, STYLE_NAME, STYLE_NEAR, styleText, artistKey, artistParts, styleFromArtist, styleFromTitle, styleFromTag, styleFromName, styleOf, styleInfo, norm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Estilos = api;
 })(typeof window !== 'undefined' ? window : globalThis);
