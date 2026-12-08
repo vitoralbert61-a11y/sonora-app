@@ -77,6 +77,7 @@
 
   <!-- Player em tela cheia -->
   <section id="full" class="full hidden" aria-label="Tocando agora">
+    <div class="full-bg" aria-hidden="true"><img id="fullBg" alt=""></div>
     <div class="full-head">
       <button id="fullClose" class="icon-btn" aria-label="Fechar"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
       <div class="full-src" id="fullSrc">Tocando agora</div>
@@ -88,6 +89,7 @@
         <div class="full-meta">
           <div id="fullTitle" class="big"></div>
           <div id="fullArtist" class="t2 link"></div>
+          <span id="fullStyle" class="style-chip hidden"></span>
         </div>
         <button id="likeBtn" class="icon-btn like" aria-label="Curtir">
           <svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>
@@ -107,6 +109,13 @@
       <div class="volume">
         <svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z" class="fill"/></svg>
         <input type="range" id="volume" min="0" max="100" value="100" aria-label="Volume">
+      </div>
+      <button class="up-next hidden" id="upNext" type="button"></button>
+      <div class="full-actions">
+        <button type="button" id="faSave"><svg viewBox="0 0 24 24"><path d="M4 6h12M4 12h12M4 18h7M18 15v6M15 18h6"/></svg><span>Salvar</span></button>
+        <button type="button" id="faMix"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg><span>Mix</span></button>
+        <button type="button" id="faSnd"><svg viewBox="0 0 24 24"><path d="M5 4v9M5 17v3M12 4v3M12 11v9M19 4v11M19 19v1"/><circle cx="5" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="19" cy="17" r="2"/></svg><span>Som</span></button>
+        <button type="button" id="faDl" class="native-only"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Baixar</span></button>
       </div>
     </div>
     <div class="full-tabs">
@@ -135,7 +144,9 @@
 
   <div id="toast" class="toast hidden"></div>
   <audio id="audio" preload="auto"></audio>
+  <audio id="audio2" preload="auto"></audio>
   <script src="estilos-artistas.js"></script>
+  <script src="estilos.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -2,7 +2,9 @@
 'use strict';
 
 const $ = (s) => document.querySelector(s);
-const audio = $('#audio');
+// dois elementos de áudio no navegador: um toca, o outro entra na transição suave (crossfade)
+const A1 = $('#audio'), A2 = $('#audio2');
+let audio = A1;
 // Dentro do app Android existe window.SonoraNative (ponte para o player nativo, downloads e servidor)
 const N = window.SonoraNative || null;
 if (N) document.documentElement.classList.add('native');
@@ -101,6 +103,8 @@ const ICON = {
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   spark: '<svg viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>',
   users: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.6-5.5 6.5-5.5s5.7 2 6.5 5.5"/><circle cx="17" cy="9" r="2.8"/><path d="M16.5 14.6c2.6.2 4.4 2 5 5.4"/></svg>',
+  eq: '<svg viewBox="0 0 24 24"><path d="M5 4v9M5 17v3M12 4v3M12 11v9M19 4v11M19 19v1"/><circle cx="5" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="19" cy="17" r="2"/></svg>',
+  palette: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4.1-4-7.4-9-7.4z"/><circle cx="7.5" cy="11" r="1.2" class="fill"/><circle cx="10.5" cy="7.5" r="1.2" class="fill"/><circle cx="15" cy="7.8" r="1.2" class="fill"/></svg>',
   logout: '<svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg>',
   grid: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>',
 };
@@ -156,107 +160,11 @@ function img(id, cls = '', extra = '') {
 // Aqui cada música ganha um ESTILO limpo, usado na reprodução automática, nos mixes e nos chips de gênero.
 // Ordem de prioridade: lista de artistas (estilos-artistas.js) → "MC ..." = funk → nome da pasta → nome do álbum
 // → tag de gênero (+ ano) → palavras do título ("montagem", "slowed"...) → estilo mais comum do artista.
-const STYLES = [
-  // [id, nome, frases que identificam]
-  ['gospel', 'Gospel', ['gospel', 'louvor', 'worship', 'crista', 'christian', 'adoracao', 'evangelica', 'evangelico', 'hinos']],
-  ['funk', 'Funk', ['funk carioca', 'funk brasileiro', 'funk br', 'brazilian funk', 'baile funk', 'brega funk', 'funk ostentacao', 'funk consciente', 'funk melody', 'proibidao', 'mandelao', 'funk 150', 'mtg', 'montagem', 'rave funk', 'funk paulista', 'funk rj', 'funk sp', 'bailao', 'putaria']],
-  ['flashback', 'Flashback', ['flashback', 'flash back', 'anos 70', 'anos 80', 'anos 90', '70s', '80s', '90s', 'eurodance', 'euro dance', 'italo disco', 'italo', 'disco', 'new wave', 'synthpop', 'synth pop', 'freestyle', 'hi nrg', 'dance anos', 'classicos', 'romanticas internacionais']],
-  ['phonk', 'Phonk e Montagem', ['phonk', 'jumpstyle', 'slowed', 'super slowed', 'ultra slowed']],
-  ['rnb', 'R&B e Soul', ['r and b', 'rnb', 'soul', 'motown', 'funk soul', 'neo soul', 'black music', 'quiet storm']],
-  ['funk_any', '', ['funk']], // "Funk" puro: decide pelo ano (abaixo)
-  ['rock_classico', 'Rock Clássico', ['classic rock', 'hard rock', 'heavy metal', 'glam rock', 'glam metal', 'rock classico']],
-  ['rock', 'Rock', ['rock', 'metal', 'punk', 'grunge', 'hardcore', 'emo', 'indie', 'alternativo', 'alternative', 'alt rock', 'post rock', 'shoegaze', 'heavy', 'brock']],
-  ['sertanejo', 'Sertanejo', ['sertanejo', 'sertaneja', 'universitario', 'modao', 'moda de viola', 'caipira', 'arrocha', 'agronejo']],
-  ['nordeste', 'Forró e Piseiro', ['forro', 'piseiro', 'pisadinha', 'xote', 'xaxado', 'baiao', 'brega', 'tecnobrega', 'vaquejada', 'swingueira', 'pagodao']],
-  ['pagode', 'Pagode e Samba', ['pagode', 'samba', 'partido alto', 'samba enredo', 'sambao']],
-  ['axe', 'Axé', ['axe', 'frevo', 'arrastao', 'carnaval']],
-  ['mpb', 'MPB', ['mpb', 'bossa nova', 'bossa', 'musica popular brasileira', 'tropicalia', 'nova mpb']],
-  ['rap_br', 'Trap e Rap Nacional', ['rap nacional', 'trap nacional', 'trap br', 'trap brasileiro', 'rap br']],
-  ['rap', 'Rap e Hip-Hop', ['rap', 'hip hop', 'hiphop', 'trap', 'drill', 'grime', 'boom bap']],
-  ['reggae', 'Reggae', ['reggae', 'dub', 'ska', 'dancehall']],
-  ['latina', 'Latina', ['reggaeton', 'latin', 'latino', 'latina', 'bachata', 'salsa', 'cumbia', 'merengue', 'dembow']],
-  ['eletronica', 'Eletrônica', ['electronic', 'electronica', 'eletronica', 'eletronico', 'electro', 'eletro', 'edm', 'house', 'techno', 'trance', 'dubstep', 'drum and bass', 'dnb', 'progressive', 'big room', 'lofi', 'lo fi', 'chillout', 'chill out', 'deep house', 'psytrance']],
-  ['pop', 'Pop', ['pop', 'k pop', 'kpop', 'teen pop', 'dance', 'dance pop']],
-  ['jazz', 'Jazz e Blues', ['jazz', 'blues', 'swing', 'big band']],
-  ['classica', 'Clássica e Trilhas', ['classica', 'classical', 'orquestra', 'opera', 'instrumental', 'piano', 'trilha sonora', 'soundtrack', 'ost']],
-  ['country', 'Country e Folk', ['country', 'folk', 'bluegrass']],
-  ['infantil', 'Infantil', ['infantil', 'kids', 'children', 'criancas']],
-];
-const STYLE_NAME = Object.fromEntries(STYLES.map(([id, name]) => [id, name]));
-STYLE_NAME.funk_any = 'Funk';
-// estilos vizinhos: só entram se o estilo principal tiver poucas músicas
-const STYLE_NEAR = {
-  flashback: ['pop', 'rnb'], pop: ['eletronica', 'rnb'], eletronica: ['pop', 'phonk'],
-  funk: ['phonk', 'rap_br'], phonk: ['funk', 'eletronica'], rap_br: ['rap', 'funk'], rap: ['rap_br', 'rnb'], rnb: ['rap', 'pop'],
-  rock: ['rock_classico'], rock_classico: ['rock'], sertanejo: ['nordeste', 'country'], nordeste: ['sertanejo', 'axe'],
-  pagode: ['axe', 'mpb'], axe: ['pagode', 'nordeste'], mpb: ['pagode'], latina: ['pop', 'reggae'], reggae: ['latina', 'pop'], gospel: [],
-  jazz: ['rnb'], classica: [], country: ['rock', 'sertanejo'], infantil: [],
-};
-const styleText = (s) => ' ' + norm(s).replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
-const STYLE_TOKENS = new Map(STYLES.map(([id, , ph]) => [id, new Set(ph.join(' ').split(' '))]));
-const FILLER = new Set('musica musicas music som sons as os o a de do da dos das e the best of mix mixes top hits sucessos melhores playlist nacional nacionais internacional internacionais antigas antigos velhas classicos coletanea vol volume cd parte pt'.split(' '));
-
-// lista fixa de artistas → estilo (arquivo estilos-artistas.js)
-const artistKey = (s) => norm(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); // mantém letras de qualquer alfabeto
-const ARTIST_STYLE = new Map();
-for (const [st, names] of Object.entries(window.ESTILO_ARTISTAS || {})) for (const n of names) if (artistKey(n)) ARTIST_STYLE.set(artistKey(n), st);
-/** Estilo pelo artista: nome completo, depois só o primeiro artista ("Mc Livinho, DJ LK" → "Mc Livinho"). */
-function styleFromArtist(artist) {
-  if (!artist) return null;
-  const full = ARTIST_STYLE.get(artistKey(artist));
-  if (full) return full;
-  const first = artistKey(String(artist).split(/[,，]| feat\.? | ft\.? /i)[0]);
-  if (ARTIST_STYLE.has(first)) return ARTIST_STYLE.get(first);
-  if (/^m ?c /.test(first)) return 'funk'; // MC Fulano
-  return null;
-}
-/** Estilo por palavras do título (para músicas novas de artistas que não estão na lista). */
-function styleFromTitle(title) {
-  const t = styleText(title);
-  if (/ (slowed|super slowed|ultra slowed|phonk|jumpstyle) /.test(t)) return 'phonk';
-  if (/ (mtg|montagem|funk remix|beat bh|rave funk|mega rave) /.test(t)) return 'funk';
-  return null;
-}
-
-/** Estilo pela tag de gênero (busca frases dentro do texto). */
-function styleFromTag(tag, year) {
-  if (!tag) return null;
-  const txt = styleText(tag);
-  for (const [id, , phrases] of STYLES) {
-    if (phrases.some((p) => txt.includes(' ' + p + ' '))) {
-      let s = id;
-      if (s === 'funk_any') s = year && year < 1990 ? 'rnb' : 'funk';
-      // pop/dance/eletrônica/soul antigos = flashback
-      if (['pop', 'eletronica', 'rnb'].includes(s) && year >= 1970 && year <= 1999) s = 'flashback';
-      return s;
-    }
-  }
-  return null;
-}
-/** Estilo pelo nome de uma pasta/álbum, só se o nome for "de gênero" (ex.: "Flashback Anos 80", "Rock Nacional"). */
-function styleFromName(name) {
-  const words = styleText(name).trim().split(' ').filter((w) => w && !FILLER.has(w) && !/^\d+$/.test(w) && !/^\d+s$/.test(w));
-  if (!words.length) {
-    const t = styleText(name);
-    return /\b(70|80|90)s?\b/.test(t) && / anos | (70|80|90)s /.test(t) ? 'flashback' : null;
-  }
-  for (const [id, , phrases] of STYLES) {
-    if (id === 'funk_any') continue;
-    const tok = STYLE_TOKENS.get(id);
-    if (words.every((w) => tok.has(w)) && phrases.some((p) => styleText(name).includes(' ' + p + ' '))) return id;
-  }
-  if (words.length === 1 && words[0] === 'funk') return 'funk';
-  return null;
-}
+const { STYLES, STYLE_NAME, STYLE_NEAR, styleText, styleFromArtist, styleFromTitle, styleFromTag, styleFromName, styleOf } = window.Estilos;
 function computeStyles(tracks) {
   const byArtist = new Map();
   for (const t of tracks) {
-    let s = styleFromArtist(t.artist) || styleFromArtist(t.albumArtist);
-    const dirs = t.path && t.path.includes('/') ? t.path.split('/').slice(0, -1) : [];
-    if (!s) for (const d of dirs) { s = styleFromName(d); if (s) break; }
-    if (!s && t.album) s = styleFromName(t.album);
-    if (!s) s = styleFromTag(t.genre, t.year);
-    if (!s) s = styleFromTitle(t.title);
+    const s = styleOf(t);
     t._style = s;
     if (s) {
       const key = t.albumArtist || t.artist;
@@ -481,6 +389,7 @@ function openLayer(name, el) {
   el.classList.remove('hidden', 'closing');
   el.style.transform = ''; el.style.transition = '';
   layers.push({ name, el }); history.pushState({ layer: name }, '');
+  document.body.classList.toggle('sheet-open', layers.some((l) => l.name === 'sheet'));
 }
 function goFromLayer(v) {
   while (layers.length) closeTopLayer();
@@ -490,6 +399,8 @@ function closeTopLayer() {
   const l = layers.pop();
   if (!l) return;
   const el = l.el;
+  if (l.name === 'sheet' && sheetOnClose) { const f = sheetOnClose; sheetOnClose = null; f(); }
+  document.body.classList.toggle('sheet-open', layers.some((x) => x.name === 'sheet'));
   // fechado arrastando (já saiu da tela) ou sem animação: some na hora
   if (reduceMotion || el.dataset.swiped) {
     delete el.dataset.swiped;
@@ -644,14 +555,27 @@ function renderHome() {
     cols.push(`<div class="qp-col">${S.qp.slice(i, i + 4).map((id, k) => trackRow(S.byId.get(id), i + k, qpCtx)).join('')}</div>`);
   }
   const pls = S.playlists.filter((p) => p.trackIds.length);
+  const on = (k) => homeSection(k);
+  const styleMixes = topStyles(10).filter((st) => !pool || S.byStyle.get(st).some((id) => pool.has(id)));
+  const cur = S.byId.get(S.queue[S.index]);
   view.innerHTML =
+    `<div class="greet"><div class="greet-hi">${greeting()}${S.user ? ', ' + esc(firstName(S.user.name)) : ''}</div></div>` +
+    (cur && on('continue') && !S.homeChip ? `<section class="cont" id="contCard">${img(cur.id, 'cont-pic')}
+      <div class="cont-meta"><div class="kicker">Continuar ouvindo</div><div class="t1">${esc(cur.title)}</div><div class="t2">${esc(cur.artist)}${S.ctxLabel ? ' • ' + esc(S.ctxLabel) : ''}</div>
+      <div class="cont-bar"><i style="width:${playing.dur ? Math.min(100, (playing.pos / playing.dur) * 100) : 0}%"></i></div></div>
+      <button class="play-big sm play" id="contPlay" aria-label="Tocar"><svg viewBox="0 0 24 24"><path class="fill ico-play" d="M8 5l12 7-12 7z"/><path class="fill ico-pause" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button></section>` : '') +
     (chips.length ? `<div class="chips" id="homeChips"><button class="chip${!S.homeChip ? ' on' : ''}" data-chip="">Tudo</button>${chips.map((g) => `<button class="chip${S.homeChip === g.name ? ' on' : ''}" data-chip="${esc(g.name)}">${esc(g.name)}</button>`).join('')}</div>` : '') +
-    (cols.length ? shelf('Escolhas rápidas', cols.join(''), { kicker: 'Comece a ouvir com uma música', more: 'id="qpPlay"', moreLabel: 'Tocar tudo' }) : '') +
-    (recents.length && !S.homeChip ? shelf('Ouvir de novo', `<div class="again">${recents.join('')}</div>`) : '') +
-    (mixes.length ? shelf('Mixes para você', mixes.map(tileMix).join('')) : '') +
-    (albums.length ? shelf('Adicionados recentemente', albums.map(tileAlbum).join(''), { more: 'data-goto="albums"' }) : '') +
-    (artists.length ? shelf('Seus artistas', artists.map(tileArtist).join(''), { more: 'data-goto="artists"' }) : '') +
-    (pls.length && !S.homeChip ? shelf('Suas playlists', pls.map(tilePlaylist).join(''), { more: 'data-goto="playlists"' }) : '');
+    (cols.length && on('qp') ? shelf('Escolhas rápidas', cols.join(''), { kicker: 'Comece a ouvir com uma música', more: 'id="qpPlay"', moreLabel: 'Tocar tudo' }) : '') +
+    (recents.length && on('again') && !S.homeChip ? shelf('Ouvir de novo', `<div class="again">${recents.join('')}</div>`) : '') +
+    (styleMixes.length && on('styles') ? shelf('Mixes por estilo', styleMixes.map(tileStyle).join(''), { kicker: 'Uma rádio para cada estilo' }) : '') +
+    (mixes.length && on('mixes') ? shelf('Mixes para você', mixes.map(tileMix).join('')) : '') +
+    (albums.length && on('albums') ? shelf('Adicionados recentemente', albums.map(tileAlbum).join(''), { more: 'data-goto="albums"' }) : '') +
+    (artists.length && on('artists') ? shelf('Seus artistas', artists.map(tileArtist).join(''), { more: 'data-goto="artists"' }) : '') +
+    (pls.length && on('playlists') && !S.homeChip ? shelf('Suas playlists', pls.map(tilePlaylist).join(''), { more: 'data-goto="playlists"' }) : '') +
+    `<div class="home-edit"><button class="more-btn" id="homeEdit">${ICON.edit} Personalizar o Início</button></div>`;
+  $('#homeEdit').onclick = () => lookSheet(true);
+  const cc = $('#contCard');
+  if (cc) cc.onclick = (e) => { if (e.target.closest('#contPlay')) togglePlay(); else openLayer('full', $('#full')); };
   const qpBtn = $('#qpPlay');
   if (qpBtn) qpBtn.onclick = () => playList(S.qp, 0, false, { type: 'qp', label: 'Escolhas rápidas' });
   const hc = $('#homeChips');
@@ -661,7 +585,35 @@ function renderHome() {
   };
 }
 
+// ---- peças novas do Início ----
+const HOME_SECTIONS = [['continue', 'Continuar ouvindo'], ['qp', 'Escolhas rápidas'], ['again', 'Ouvir de novo'], ['styles', 'Mixes por estilo'],
+  ['mixes', 'Mixes para você'], ['albums', 'Adicionados recentemente'], ['artists', 'Seus artistas'], ['playlists', 'Suas playlists']];
+const homeSection = (k) => store.get('homeOff', []).indexOf(k) < 0;
+function greeting() { const h = new Date().getHours(); return h < 5 ? 'Boa noite' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
+const firstName = (n) => String(n || '').trim().split(/\s+/)[0];
+function topStyles(n) {
+  if (!S.byStyle) return [];
+  const plays = store.get('plays', {});
+  const score = (st) => S.byStyle.get(st).reduce((a, id) => a + (plays[id] || 0), 0);
+  return [...S.byStyle.keys()].filter((st) => S.byStyle.get(st).length >= 3 && STYLE_NAME[st])
+    .sort((a, b) => score(b) - score(a) || S.byStyle.get(b).length - S.byStyle.get(a).length).slice(0, n);
+}
+function tileStyle(st) {
+  const ids = S.byStyle.get(st);
+  const pics = [...new Set(ids.map((id) => S.byId.get(id)._album))].slice(0, 4).map((k) => S.albumByKey.get(k)).filter(Boolean);
+  const h = hue(st);
+  return `<div class="tile" data-stylemix="${esc(st)}"><div class="mix smix" style="--h:${h}">
+    <div class="smix-pics">${pics.map((a) => img(a.ids[0])).join('')}</div>
+    <div class="lab"><small>Mix</small>${esc(STYLE_NAME[st])}</div><div class="bar" style="background:hsl(${h},75%,55%)"></div></div>
+    <div class="t2" style="margin-top:8px">${plural(ids.length, 'música', 'músicas')}</div></div>`;
+}
+function playStyleMix(st) {
+  const ids = shuffleArr((S.byStyle.get(st) || []).slice()).slice(0, 80);
+  if (ids.length) playList(ids, 0, false, { type: 'style', name: st, label: `Mix ${STYLE_NAME[st]}` });
+}
+
 function recentTile(r) {
+  if (r.type === 'style') return S.byStyle && S.byStyle.has(r.name) ? tileStyle(r.name) : null;
   if (r.type === 'album') { const a = S.albumByKey.get(r.key); return a && tileAlbum(a); }
   if (r.type === 'artist') { const ar = S.artistByName.get(r.name); return ar && tileArtist(ar); }
   if (r.type === 'playlist') { const p = S.playlists.find((x) => x.id === r.id); return p && tilePlaylist(p); }
@@ -669,7 +621,7 @@ function recentTile(r) {
   return null;
 }
 function addRecent(ctx) {
-  if (!ctx || !['album', 'artist', 'playlist', 'mix'].includes(ctx.type)) return;
+  if (!ctx || !['album', 'artist', 'playlist', 'mix', 'style'].includes(ctx.type)) return;
   const k = JSON.stringify([ctx.type, ctx.key || ctx.name || ctx.id]);
   const list = store.get('recent', []).filter((r) => JSON.stringify([r.type, r.key || r.name || r.id]) !== k);
   list.unshift({ type: ctx.type, key: ctx.key, name: ctx.name, id: ctx.id });
@@ -976,6 +928,8 @@ view.addEventListener('click', (e) => {
   if (ar) { if (S.stack[S.stack.length - 1]?.type === 'search') saveSearch(S.query); return go({ type: 'artist', name: ar.dataset.artist }); }
   const pl = e.target.closest('[data-pl]');
   if (pl) return go({ type: 'playlist', id: pl.dataset.pl });
+  const sm = e.target.closest('[data-stylemix]');
+  if (sm) return playStyleMix(sm.dataset.stylemix);
   const mx = e.target.closest('[data-mix]');
   if (mx) return playMix(mx.dataset.mix);
   const f = e.target.closest('[data-filter]');
@@ -986,7 +940,11 @@ view.addEventListener('click', (e) => {
 
 // ---------------- menus (bottom sheet) ----------------
 let sheetActions = [];
-function sheet(title, headHtml, items, bodyHtml = '', bind) {
+let sheetOnClose = null;
+function sheet(title, headHtml, items, bodyHtml = '', bind, onClose = null) {
+  const prevClose = sheetOnClose;
+  sheetOnClose = onClose;
+  if (prevClose && prevClose !== onClose) prevClose();
   $('#sheetHead').innerHTML = headHtml || `<div class="meta"><h4>${esc(title)}</h4></div>`;
   sheetActions = items || [];
   $('#sheetBody').innerHTML = sheetActions.map(([k, l, icon, , , cls], i) =>
@@ -1081,6 +1039,8 @@ function mainMenu() {
       ['scan', 'Atualizar biblioteca', ICON.refresh, async () => { try { await api('scan', { method: 'POST' }); toast('Atualizando biblioteca…'); pollScan(); } catch (e) { toast(e.message); } }],
       ['users', 'Usuários', ICON.users, () => usersSheet(), true],
     ] : []),
+    ['snd', 'Som: transição e equalizador', ICON.eq, () => soundSheet(), true],
+    ['look', 'Aparência', ICON.palette, () => lookSheet(), true],
     ['me', 'Minha conta', ICON.artist, () => accountSheet(), true],
     ...(N ? [['srv', 'Servidor', ICON.server, () => settingsSheet(false), true]] : []),
     ...(N && N.batteryOk && !N.batteryOk() ? [['bat', 'Permitir tocar com a tela desligada', ICON.clock, () => N.askBattery()]] : []),
@@ -1422,9 +1382,12 @@ function loadCurrent(autoplay, startAt = 0) {
     updateNowPlaying(t); saveState();
     return;
   }
-  audio.src = `api/stream/${id}`;
-  if (startAt) audio.addEventListener('loadedmetadata', () => { audio.currentTime = startAt; }, { once: true });
-  if (autoplay) audio.play().catch(() => {});
+  endFade();
+  const el = audio;
+  el.volume = baseVol;
+  el.src = `api/stream/${id}`;
+  if (startAt) el.addEventListener('loadedmetadata', () => { el.currentTime = startAt; }, { once: true });
+  if (autoplay) { resumeAudioCtx(); el.play().catch(() => {}); }
   updateNowPlaying(t);
   saveState();
 }
@@ -1432,6 +1395,7 @@ function loadCurrent(autoplay, startAt = 0) {
 function next(auto = false) {
   if (!S.queue.length) return;
   if (N) return N.next();
+  if (!auto) endFade();
   if (auto && S.repeat === 'one') { audio.currentTime = 0; audio.play(); return; }
   if (S.index < S.queue.length - 1) S.index++;
   else if (S.repeat === 'all' || !auto) S.index = 0;
@@ -1441,6 +1405,7 @@ function next(auto = false) {
 function prev() {
   if (!S.queue.length) return;
   if (N) return N.prev();
+  endFade();
   if (audio.currentTime > 3) { audio.currentTime = 0; return; }
   S.index = S.index > 0 ? S.index - 1 : (S.repeat === 'all' ? S.queue.length - 1 : 0);
   loadCurrent(true);
@@ -1448,7 +1413,7 @@ function prev() {
 function togglePlay() {
   if (S.index < 0) { if (S.songsSorted && S.songsSorted.length) playList(S.songsSorted, 0, true, { label: 'Toda a biblioteca' }); return; }
   if (N) return N.toggle();
-  if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+  if (audio.paused) { resumeAudioCtx(); audio.play().catch(() => {}); } else { endFade(); audio.pause(); }
 }
 function toggleShuffle() {
   if (S.index < 0) return;
@@ -1489,6 +1454,10 @@ function updateNowPlaying(t) {
   $('#miniTitle').textContent = $('#fullTitle').textContent = t.title;
   $('#miniArtist').textContent = t.artist;
   $('#fullArtist').textContent = `${t.artist} • ${t.album}`;
+  const sl = styleLabel(t), sc = $('#fullStyle');
+  sc.textContent = sl; sc.classList.toggle('hidden', !sl);
+  const bg = $('#fullBg'); bg.onerror = () => { bg.onerror = null; bg.src = BLANK; }; bg.src = coverUrl(t.id);
+  $('#faDl').classList.toggle('done', S.downloads.has(t.id));
   $('#fullSrc').textContent = S.ctxLabel ? `Tocando de ${S.ctxLabel}` : 'Tocando agora';
   document.title = `${t.title} · ${t.artist}`;
   document.querySelectorAll('.row.current').forEach((r) => r.classList.remove('current'));
@@ -1538,7 +1507,16 @@ function openPanel(which) {
   if ($('#fullPanel').classList.contains('hidden')) openLayer('panel', $('#fullPanel'));
   renderPanel();
 }
+// "A seguir: …" embaixo dos controles
+function updateUpNext() {
+  const b = $('#upNext');
+  const ni = S.index + 1 < S.queue.length ? S.index + 1 : (S.repeat === 'all' ? 0 : -1);
+  const t = ni >= 0 && S.repeat !== 'one' ? S.byId.get(S.queue[ni]) : null;
+  b.classList.toggle('hidden', !t);
+  if (t) b.innerHTML = `<span class="kicker">A seguir</span> <b>${esc(t.title)}</b> · ${esc(t.artist)}`;
+}
 function renderPanel() {
+  updateUpNext();
   if ($('#fullPanel').classList.contains('hidden')) return;
   document.querySelectorAll('#panelTabs button').forEach((b) => b.classList.toggle('on', b.dataset.ft === S.panel));
   const body = $('#panelBody');
@@ -1606,11 +1584,13 @@ $('#panelClose').onclick = () => history.back();
 const seek = $('#seek');
 let seeking = false, lastSave = 0;
 function paintRange(r) { r.style.setProperty('--p', (r.value / r.max) * 100 + '%'); }
-audio.addEventListener('play', () => { document.body.classList.add('playing'); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
-audio.addEventListener('pause', () => { document.body.classList.remove('playing'); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; saveState(); });
-audio.addEventListener('ended', () => next(true));
-audio.addEventListener('error', () => {
-  if (!audio.src || S.index < 0) return;
+// só o elemento que está tocando "de verdade" conta (o outro pode estar sumindo no crossfade)
+const onAudio = (ev, fn) => { for (const el of [A1, A2]) el.addEventListener(ev, (e) => { if (e.target === audio) fn(e); }); };
+onAudio('play', () => { document.body.classList.add('playing'); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
+onAudio('pause', () => { document.body.classList.remove('playing'); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; saveState(); });
+onAudio('ended', () => next(true));
+onAudio('error', () => {
+  if (!audio.getAttribute('src') || S.index < 0) return;
   toast('Não foi possível tocar este arquivo — pulando');
   setTimeout(() => next(true), 800);
 });
@@ -1624,10 +1604,222 @@ function paintTime(c, d) {
   }
   if (Date.now() - lastSave > 5000) { lastSave = Date.now(); saveState(); }
 }
-audio.addEventListener('timeupdate', () => {
+onAudio('timeupdate', () => {
   if (N) return;
   paintTime(audio.currentTime, audio.duration || S.byId.get(S.queue[S.index])?.duration || 0);
+  maybeCrossfade();
 });
+
+// ---------------- aparência: tema e cor de destaque ----------------
+const ACCENTS = { vermelho: ['Vermelho', '#ff3d3d'], azul: ['Azul', '#3ea6ff'], verde: ['Verde', '#2fd07f'], roxo: ['Roxo', '#a970ff'], laranja: ['Laranja', '#ff8a3d'], rosa: ['Rosa', '#ff5fa2'] };
+const LOOK = Object.assign({ theme: 'dark', accent: 'vermelho' }, gstore.get('look', {}));
+const darkMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function applyLook() {
+  const light = LOOK.theme === 'light' || (LOOK.theme === 'auto' && darkMq && !darkMq.matches);
+  const root = document.documentElement;
+  root.classList.toggle('light', light);
+  const ac = (ACCENTS[LOOK.accent] || ACCENTS.vermelho)[1];
+  root.style.setProperty('--accent', ac);
+  root.style.setProperty('--accent2', ac);
+  const bar = light ? '#ffffff' : '#030303';
+  document.querySelector('meta[name=theme-color]').setAttribute('content', bar);
+  if (N && N.setBars) try { N.setBars(bar, light); } catch {}
+}
+if (darkMq && darkMq.addEventListener) darkMq.addEventListener('change', () => LOOK.theme === 'auto' && applyLook());
+applyLook();
+function lookSheet(homeOnly = false) {
+  const off = store.get('homeOff', []);
+  sheet(homeOnly ? 'Personalizar o Início' : 'Aparência', `<div class="meta"><h4>${homeOnly ? 'Personalizar o Início' : 'Aparência'}</h4><div class="t2">${homeOnly ? 'Escolha o que aparece na tela inicial' : 'Tema, cor e tela inicial'}</div></div>`, [], `<div class="sheet-pad">
+    ${homeOnly ? '' : `<label class="lbl">Tema</label>
+    <div class="chips seg" id="lkTheme">${[['dark', 'Escuro'], ['light', 'Claro'], ['auto', 'Automático']].map(([k, l]) => `<button type="button" class="chip${LOOK.theme === k ? ' on' : ''}" data-th="${k}">${l}</button>`).join('')}</div>
+    <label class="lbl">Cor de destaque</label>
+    <div class="swatches" id="lkAcc">${Object.entries(ACCENTS).map(([k, [l, c]]) => `<button type="button" class="sw${LOOK.accent === k ? ' on' : ''}" data-ac="${k}" style="--c:${c}" aria-label="${l}" title="${l}"></button>`).join('')}</div>
+    <label class="lbl">Seções do Início</label>`}
+    <div class="sect-list" id="lkHome">${HOME_SECTIONS.map(([k, l]) => `<label class="chk"><input type="checkbox" data-hs="${k}" ${off.indexOf(k) < 0 ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>`, (b) => {
+      const th = b.querySelector('#lkTheme');
+      if (th) th.onclick = (e) => { const c = e.target.closest('[data-th]'); if (!c) return; LOOK.theme = c.dataset.th; gstore.set('look', LOOK); applyLook(); th.querySelectorAll('[data-th]').forEach((x) => x.classList.toggle('on', x === c)); };
+      const ac = b.querySelector('#lkAcc');
+      if (ac) ac.onclick = (e) => { const c = e.target.closest('[data-ac]'); if (!c) return; LOOK.accent = c.dataset.ac; gstore.set('look', LOOK); applyLook(); ac.querySelectorAll('[data-ac]').forEach((x) => x.classList.toggle('on', x === c)); };
+      b.querySelector('#lkHome').onchange = () => {
+        const o = [...b.querySelectorAll('[data-hs]')].filter((x) => !x.checked).map((x) => x.dataset.hs);
+        store.set('homeOff', o);
+        if (S.tab === 'home' && !S.stack.length) render();
+      };
+    });
+}
+
+// ---------------- som: transição suave (crossfade) e equalizador ----------------
+// Ajustes deste aparelho: { xf: segundos de transição (0 = desligada), eqOn, preset, gains: dB por banda }
+const AUD = Object.assign({ xf: 0, eqOn: false, preset: 'normal', gains: null }, gstore.get('audio', {}));
+let baseVol = 1;
+const xf = { on: false, old: null, t0: 0, ms: 0, timer: 0, preloaded: null };
+
+function nextIndexAuto() {
+  if (S.repeat === 'one') return -1;
+  if (S.index < S.queue.length - 1) return S.index + 1;
+  return S.repeat === 'all' && S.queue.length > 1 ? 0 : -1;
+}
+function maybeCrossfade() {
+  const secs = AUD.xf;
+  if (!secs || N || xf.on || audio.paused) return;
+  const d = audio.duration, left = d - audio.currentTime;
+  if (!d || !isFinite(d) || d < secs * 2 + 4) return;
+  const ni = nextIndexAuto();
+  if (ni < 0) return;
+  const nid = S.queue[ni];
+  const other = audio === A1 ? A2 : A1;
+  // alguns segundos antes já começa a carregar a próxima
+  if (left <= secs + 6 && xf.preloaded !== nid) { xf.preloaded = nid; other.volume = 0; other.src = `api/stream/${nid}`; other.load(); }
+  if (left > secs) return;
+  if (xf.preloaded !== nid) { other.src = `api/stream/${nid}`; }
+  const old = audio;
+  audio = other;
+  connectEq(other);
+  other.volume = 0;
+  other.play().catch(() => {});
+  S.index = ni;
+  Object.assign(xf, { on: true, old, t0: performance.now(), ms: secs * 1000, preloaded: null });
+  updateNowPlaying(S.byId.get(nid));
+  saveState();
+  stepFade();
+}
+function stepFade() {
+  if (!xf.on) return;
+  const p = Math.min(1, (performance.now() - xf.t0) / xf.ms);
+  // curva de mesma potência: o volume total não "afunda" no meio
+  xf.old.volume = baseVol * Math.cos((p * Math.PI) / 2);
+  audio.volume = baseVol * Math.sin((p * Math.PI) / 2);
+  if (p >= 1) return endFade();
+  xf.timer = setTimeout(stepFade, 50);
+}
+function endFade() {
+  xf.preloaded = null;
+  if (!xf.on) { const other = audio === A1 ? A2 : A1; if (other.getAttribute('src')) { other.pause(); other.removeAttribute('src'); } return; }
+  clearTimeout(xf.timer);
+  xf.on = false;
+  xf.old.pause(); xf.old.removeAttribute('src'); xf.old.load();
+  audio.volume = baseVol;
+}
+
+// equalizador do navegador (Web Audio): mesmas 5 faixas do Android
+const WEB_BANDS = [60, 230, 910, 3600, 14000];
+let actx = null, eqNodes = [];
+const eqSources = new Map();
+function ensureEq() {
+  if (actx || N) return;
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    eqNodes = WEB_BANDS.map((f, i) => {
+      const b = actx.createBiquadFilter();
+      b.type = i === 0 ? 'lowshelf' : i === WEB_BANDS.length - 1 ? 'highshelf' : 'peaking';
+      b.frequency.value = f; b.Q.value = 1.1; b.gain.value = 0;
+      return b;
+    });
+    eqNodes.reduce((a, b) => (a.connect(b), b)).connect(actx.destination);
+    connectEq(A1); connectEq(A2);
+  } catch { actx = null; }
+}
+function connectEq(el) {
+  if (!actx || eqSources.has(el)) return;
+  try { const src = actx.createMediaElementSource(el); src.connect(eqNodes[0]); eqSources.set(el, src); } catch {}
+}
+function resumeAudioCtx() { if (actx && actx.state === 'suspended') actx.resume().catch(() => {}); }
+
+// presets: ganho (dB) por frequência, interpolado — funciona com qualquer número de faixas
+const EQ_PRESETS = {
+  normal: ['Normal', [[60, 0], [16000, 0]]],
+  graves: ['Mais graves', [[60, 6], [150, 5], [400, 2], [1000, 0], [16000, 0]]],
+  rock: ['Rock', [[60, 4], [250, 2], [900, -1], [3000, 2], [14000, 4]]],
+  pop: ['Pop', [[60, -1], [250, 2], [900, 4], [3600, 2], [14000, -1]]],
+  vocal: ['Voz', [[60, -2], [250, 0], [1000, 4], [3600, 3], [14000, 0]]],
+  eletronica: ['Eletrônica', [[60, 5], [250, 3], [900, 0], [3600, 2], [14000, 4]]],
+  agudos: ['Mais agudos', [[60, 0], [1000, 0], [3600, 4], [14000, 6]]],
+};
+function presetGain(id, f) {
+  const pts = (EQ_PRESETS[id] || EQ_PRESETS.normal)[1];
+  const lf = Math.log10(f);
+  if (lf <= Math.log10(pts[0][0])) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    const [f1, g1] = pts[i - 1], [f2, g2] = pts[i];
+    if (lf <= Math.log10(f2)) return g1 + ((g2 - g1) * (lf - Math.log10(f1))) / (Math.log10(f2) - Math.log10(f1));
+  }
+  return pts[pts.length - 1][1];
+}
+// faixas do equalizador deste aparelho: Android informa as dele; no navegador são as 5 fixas
+function eqBands() {
+  if (N && N.eqInfo) {
+    try { const i = JSON.parse(N.eqInfo()); if (i && i.bands && i.bands.length) return { hz: i.bands, min: i.min / 100, max: i.max / 100 }; } catch {}
+    return null;
+  }
+  return { hz: WEB_BANDS, min: -12, max: 12 };
+}
+function currentGains(b) {
+  if (!AUD.gains || AUD.gains.length !== b.hz.length) AUD.gains = b.hz.map((f) => presetGain(AUD.preset, f));
+  return AUD.gains.map((g) => Math.max(b.min, Math.min(b.max, g)));
+}
+let applyT;
+function applyAudio(save = true) {
+  if (save) gstore.set('audio', AUD);
+  const b = eqBands();
+  if (N) {
+    if (N.setCrossfade) N.setCrossfade(AUD.xf);
+    if (b && N.setEq) {
+      clearTimeout(applyT);
+      const levels = currentGains(b).map((g) => Math.round(g * 100));
+      applyT = setTimeout(() => N.setEq(JSON.stringify({ enabled: !!AUD.eqOn, levels })), 80);
+    }
+    return;
+  }
+  if (AUD.eqOn) ensureEq();
+  if (actx) { const g = currentGains(b); eqNodes.forEach((n, i) => (n.gain.value = AUD.eqOn ? g[i] : 0)); resumeAudioCtx(); }
+}
+function soundSheet() {
+  const b = eqBands();
+  const fmtHz = (f) => (f >= 1000 ? `${+(f / 1000).toFixed(f >= 10000 ? 0 : 1)} kHz` : `${Math.round(f)} Hz`);
+  const fmtDb = (g) => `${g > 0 ? '+' : ''}${Math.round(g)} dB`;
+  const g = b ? currentGains(b) : [];
+  sheet('Som', `<div class="meta"><h4>Som</h4><div class="t2">Ajustes deste aparelho</div></div>`, [], `<form id="sndForm" onsubmit="return false">
+      <label class="lbl">Transição suave entre músicas: <b id="xfVal">${AUD.xf ? AUD.xf + ' s' : 'desligada'}</b></label>
+      <input type="range" id="xfIn" min="0" max="12" step="1" value="${AUD.xf}">
+      ${b ? `<div class="auto-row" style="padding:14px 0 4px"><div><div class="t1">Equalizador</div><div class="t2">Graves, médios e agudos</div></div>
+        <button type="button" class="switch${AUD.eqOn ? ' on' : ''}" id="eqSw" role="switch" aria-checked="${!!AUD.eqOn}"><i></i></button></div>
+      <div class="chips eq-chips" id="eqPre">${Object.entries(EQ_PRESETS).map(([k, [l]]) => `<button type="button" class="chip${AUD.preset === k ? ' on' : ''}" data-pre="${k}">${l}</button>`).join('')}<button type="button" class="chip${AUD.preset === 'custom' ? ' on' : ''}" data-pre="custom" disabled>Personalizado</button></div>
+      <div id="eqBands" class="eq-bands${AUD.eqOn ? '' : ' off'}">${b.hz.map((f, i) => `<div class="eq-band"><span class="eq-hz">${fmtHz(f)}</span>
+        <input type="range" min="${b.min}" max="${b.max}" step="0.5" value="${g[i]}" data-band="${i}"><span class="eq-db" id="eqDb${i}">${fmtDb(g[i])}</span></div>`).join('')}</div>`
+      : '<p class="t2">O equalizador não está disponível neste aparelho.</p>'}
+    </form>`, (box) => {
+      const xfIn = box.querySelector('#xfIn');
+      paintRange(xfIn);
+      xfIn.oninput = () => { AUD.xf = +xfIn.value; paintRange(xfIn); box.querySelector('#xfVal').textContent = AUD.xf ? AUD.xf + ' s' : 'desligada'; applyAudio(); };
+      if (!b) return;
+      const refresh = () => {
+        const gg = currentGains(b);
+        box.querySelectorAll('[data-band]').forEach((r) => { r.value = gg[+r.dataset.band]; paintRange2(r, b); box.querySelector('#eqDb' + r.dataset.band).textContent = fmtDb(gg[+r.dataset.band]); });
+        box.querySelectorAll('[data-pre]').forEach((c) => c.classList.toggle('on', c.dataset.pre === AUD.preset));
+        box.querySelector('#eqBands').classList.toggle('off', !AUD.eqOn);
+      };
+      box.querySelectorAll('[data-band]').forEach((r) => {
+        paintRange2(r, b);
+        r.oninput = () => {
+          const gg = currentGains(b); gg[+r.dataset.band] = +r.value; AUD.gains = gg; AUD.preset = 'custom';
+          if (!AUD.eqOn) { AUD.eqOn = true; box.querySelector('#eqSw').classList.add('on'); }
+          refresh(); applyAudio();
+        };
+      });
+      box.querySelector('#eqSw').onclick = (e) => { AUD.eqOn = !AUD.eqOn; e.currentTarget.classList.toggle('on', AUD.eqOn); refresh(); applyAudio(); };
+      box.querySelector('#eqPre').onclick = (e) => {
+        const c = e.target.closest('[data-pre]'); if (!c || c.dataset.pre === 'custom') return;
+        AUD.preset = c.dataset.pre; AUD.gains = b.hz.map((f) => presetGain(AUD.preset, f)); AUD.eqOn = AUD.preset !== 'normal' || AUD.eqOn;
+        box.querySelector('#eqSw').classList.toggle('on', AUD.eqOn);
+        refresh(); applyAudio();
+      };
+    });
+}
+// slider com o zero no meio: pinta do centro até o valor
+function paintRange2(r, b) {
+  const p = ((r.value - b.min) / (b.max - b.min)) * 100, z = ((0 - b.min) / (b.max - b.min)) * 100;
+  r.style.setProperty('--a', Math.min(p, z) + '%'); r.style.setProperty('--b', Math.max(p, z) + '%');
+}
 
 // estado vindo do player nativo (Android)
 let nativeDur = 0, nativePos = 0, lastNativeId = null;
@@ -1648,11 +1840,11 @@ const curDur = () => (N ? nativeDur || S.byId.get(S.queue[S.index])?.duration ||
 seek.addEventListener('input', () => { seeking = true; paintRange(seek); const d = curDur(); $('#tCur').textContent = fmt((seek.value / 1000) * d); });
 seek.addEventListener('change', () => {
   const d = curDur();
-  if (d) { if (N) N.seek(Math.round((seek.value / 1000) * d * 1000)); else audio.currentTime = (seek.value / 1000) * d; }
+  if (d) { if (N) N.seek(Math.round((seek.value / 1000) * d * 1000)); else { endFade(); audio.currentTime = (seek.value / 1000) * d; } }
   seeking = false;
 });
 const vol = $('#volume');
-vol.addEventListener('input', () => { audio.volume = vol.value / 100; paintRange(vol); store.set('volume', audio.volume); });
+vol.addEventListener('input', () => { baseVol = vol.value / 100; if (!xf.on) audio.volume = baseVol; paintRange(vol); store.set('volume', baseVol); });
 
 // controles na tela de bloqueio / fone bluetooth (navegador)
 if (!N && 'mediaSession' in navigator) {
@@ -1679,7 +1871,7 @@ function saveState() {
 function restoreState() {
   const st = store.get('state', null);
   const v = store.get('volume', 1);
-  audio.volume = v; vol.value = Math.round(v * 100); paintRange(vol);
+  baseVol = v; audio.volume = v; vol.value = Math.round(v * 100); paintRange(vol);
   S.ctxLabel = store.get('ctxLabel', '');
   if (N) return maybeRestore();
   if (!st || !st.queue) return;
@@ -1748,7 +1940,52 @@ function settingsSheet(first) {
   });
 }
 
+// ---------------- ações rápidas do player ----------------
+$('#upNext').onclick = () => openPanel('queue');
+$('#faSave').onclick = () => { const id = S.queue[S.index]; if (id) addToPlaylistSheet([id]); };
+$('#faMix').onclick = () => { const t = S.byId.get(S.queue[S.index]); if (t) { if (t._style && S.byStyle.has(t._style)) playStyleMix(t._style); else playMix(t.artist); toast('Tocando um mix parecido'); } };
+$('#faSnd').onclick = () => soundSheet();
+$('#faDl').onclick = () => { const id = S.queue[S.index]; if (id && N) { if (S.downloads.has(id)) toast('Já está baixada'); else download([id]); } };
+
+// ---------------- tela pequena (tela frontal do Galaxy Z Flip) ----------------
+// Ao abrir o app na tela de fora (ou fechar o celular com ele aberto), a música que está tocando vira a tela principal.
+const compactMq = window.matchMedia ? window.matchMedia('(max-width: 520px) and (max-height: 560px)') : null;
+function onCompact() {
+  const on = !!(compactMq && compactMq.matches);
+  document.documentElement.classList.toggle('compact', on);
+  if (on && S.index >= 0 && $('#full').classList.contains('hidden') && !layers.length) openLayer('full', $('#full'));
+}
+if (compactMq && compactMq.addEventListener) compactMq.addEventListener('change', onCompact);
+
 // ---------------- gestos ----------------
+(function swipeCover() {
+  const cov = $('#fullCover');
+  let x0 = null, y0 = 0, dx = 0;
+  cov.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; cov.style.transition = 'none'; }, { passive: true });
+  cov.addEventListener('touchmove', (e) => {
+    if (x0 === null) return;
+    dx = e.touches[0].clientX - x0;
+    if (Math.abs(dx) < Math.abs(e.touches[0].clientY - y0)) { dx = 0; return; }
+    cov.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`;
+    cov.style.opacity = String(1 - Math.min(Math.abs(dx) / 300, 0.5));
+  }, { passive: true });
+  cov.addEventListener('touchend', () => {
+    if (x0 === null) return;
+    x0 = null;
+    cov.style.transition = 'transform .22s ease, opacity .22s ease';
+    if (Math.abs(dx) > 70) {
+      const dir = dx < 0 ? -1 : 1;
+      cov.style.transform = `translateX(${dir * 120}%)`; cov.style.opacity = '0';
+      setTimeout(() => {
+        if (dir < 0) next(); else prev();
+        cov.style.transition = 'none'; cov.style.transform = `translateX(${-dir * 40}%)`;
+        void cov.offsetWidth;
+        cov.style.transition = 'transform .28s ease, opacity .28s ease';
+        cov.style.transform = ''; cov.style.opacity = '';
+      }, 200);
+    } else { cov.style.transform = ''; cov.style.opacity = ''; }
+  });
+})();
 (function swipeDownToClose() {
   const full = $('#full');
   let y0 = null, x0 = 0, dy = 0, t0 = 0;
@@ -1826,10 +2063,66 @@ $('#search').addEventListener('input', (e) => {
 $('#search').addEventListener('keydown', (e) => { if (e.key === 'Enter') { saveSearch(S.query); e.target.blur(); } });
 
 function uploadPick() { if (N) N.pickUpload(); else $('#fileInput').click(); }
-window.__nativeUpload = (n, err) => {
-  if (err) toast('Falha no envio: ' + err);
+window.__nativeUpload = (n, err, body) => {
+  $('#status').classList.add('hidden');
+  if (err) return toast('Falha no envio: ' + err);
+  let r = null;
+  try { r = JSON.parse(body || 'null'); } catch {}
+  if (r && r.batch) handleUpload(r);
   else { toast(`${n} arquivo(s) enviados`); pollScan(); }
 };
+
+// ---- envio: cada música vai para a pasta do seu estilo; pergunta quando não souber ----
+async function commitUpload(batch, choices) {
+  try {
+    const r = await api('upload/commit', { method: 'POST', body: { batch, choices } });
+    const by = {};
+    for (const x of r.saved) by[x.styleName] = (by[x.styleName] || 0) + 1;
+    const parts = Object.entries(by).map(([k, n]) => `${k} (${n})`);
+    toast(r.saved.length ? `${plural(r.saved.length, 'música salva', 'músicas salvas')}: ${parts.join(', ')}` : 'Nenhuma música foi salva');
+    if (r.saved.length) pollScan();
+  } catch (e) { toast(e.message); }
+}
+function handleUpload(r) {
+  $('#status').classList.add('hidden');
+  const items = r.items || [];
+  if (!items.length) return toast('Nenhum arquivo de música foi enviado');
+  const unknown = items.filter((i) => i.status === 'unknown');
+  const blocked = items.filter((i) => i.status === 'blocked');
+  const ok = items.filter((i) => i.status === 'ok');
+  if (blocked.length) toast(`${plural(blocked.length, 'música recusada', 'músicas recusadas')} (${[...new Set(blocked.map((b) => b.styleName))].join(', ')})`);
+  if (!unknown.length) return commitUpload(r.batch, {});
+  const opts = `<option value="">Escolha o estilo…</option>${(r.styles || []).map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}<option value="-">Não salvar</option>`;
+  let done = false;
+  const finish = (choices) => { if (done) return; done = true; commitUpload(r.batch, choices); };
+  sheet('Qual é o estilo?', `<div class="meta"><h4>Qual é o estilo?</h4><div class="t2">Não consegui descobrir o estilo ${unknown.length > 1 ? 'destas músicas' : 'desta música'}. Escolha a pasta.</div></div>`, [],
+    `<form id="upForm">
+      ${unknown.map((u, i) => `<div class="up-item"><div class="t1">${esc(u.title)}</div><div class="t2">${esc(u.artist || 'Artista desconhecido')} • ${esc(u.file)}</div>
+        <select class="up-sel" data-i="${i}">${opts}</select></div>`).join('')}
+      ${unknown.length > 1 ? `<label class="lbl">Mesmo estilo para todas</label><select id="upAll">${opts}</select>` : ''}
+      ${ok.length ? `<p class="t2">E mais ${plural(ok.length, 'música', 'músicas')} com estilo descoberto: ${esc([...new Set(ok.map((o) => o.styleName))].join(', '))}.</p>` : ''}
+      <p class="err"></p>
+      <button class="pill white" type="submit">Salvar</button>
+    </form>`, (b) => {
+      const all = b.querySelector('#upAll');
+      if (all) all.onchange = () => b.querySelectorAll('.up-sel').forEach((s) => (s.value = all.value));
+      b.querySelector('#upForm').onsubmit = (e) => {
+        e.preventDefault();
+        const choices = {};
+        for (const sel of b.querySelectorAll('.up-sel')) {
+          if (!sel.value) { formMsg(b, 'Escolha o estilo de todas (ou "Não salvar")'); return; }
+          choices[unknown[+sel.dataset.i].file] = sel.value === '-' ? '' : sel.value;
+        }
+        finish(choices);
+        closeSheet();
+      };
+    }, () => {
+      // fechou sem escolher: salva as que têm estilo e descarta as sem estilo
+      const choices = {};
+      for (const u of unknown) choices[u.file] = '';
+      finish(choices);
+    });
+}
 window.__nativeUploadProgress = (txt) => { const st = $('#status'); st.classList.remove('hidden'); st.textContent = txt; };
 $('#fileInput').addEventListener('change', (e) => {
   const files = [...e.target.files];
@@ -1844,6 +2137,8 @@ $('#fileInput').addEventListener('change', (e) => {
   xhr.onload = () => {
     if (xhr.status === 401) return showLogin();
     let r = {}; try { r = JSON.parse(xhr.responseText); } catch {}
+    if (xhr.status >= 400) { st.classList.add('hidden'); return toast(r.error || 'Falha no envio'); }
+    if (r.batch) return handleUpload(r);
     toast(`${r.received || 0} arquivo(s) enviados`);
     pollScan();
   };
@@ -1895,6 +2190,7 @@ async function start() {
   started = true;
   S.sort = store.get('sort', 'recent');
   S.autoplay = store.get('autoplay', true);
+  applyAudio(false);
   if (N) {
     try { applyDownloads(N.downloads()); } catch {}
     // abre na hora com a biblioteca guardada no celular e a última música; atualiza com o servidor em seguida
@@ -1906,6 +2202,7 @@ async function start() {
         libLoaded = true;
         restoreState();
         refreshLibrary();
+        setTimeout(onCompact, 400);
         return;
       }
     } catch {}
@@ -1914,6 +2211,7 @@ async function start() {
     await loadLibrary();
     libLoaded = true;
     restoreState();
+    setTimeout(onCompact, 400);
   } catch (err) {
     if (err.message !== 'login') {
       view.innerHTML = `<div class="empty"><strong>Não consegui falar com o servidor</strong>${esc(err.message)}${N ? `<br><button class="pill white" id="cfgOpen">${ICON.server} Configurar servidor</button>` : ''}</div>`;

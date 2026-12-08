@@ -340,6 +340,7 @@ public class MainActivity extends ComponentActivity {
             String boundary = "----sonora" + System.currentTimeMillis();
             int sent = 0;
             String err = "";
+            String resp = "";
             try {
                 HttpURLConnection c = srv.openPost("/api/upload", "multipart/form-data; boundary=" + boundary);
                 try (OutputStream out = c.getOutputStream()) {
@@ -364,14 +365,16 @@ public class MainActivity extends ComponentActivity {
                 }
                 int code = c.getResponseCode();
                 if (code == 200) {
-                    String body = new String(Server.readAll(c.getInputStream()), StandardCharsets.UTF_8);
-                    sent = new JSONObject(body).optInt("received", 0);
-                } else err = "erro " + code;
+                    resp = new String(Server.readAll(c.getInputStream()), StandardCharsets.UTF_8);
+                    sent = new JSONObject(resp).optInt("received", 0);
+                } else if (code == 403) err = "só o administrador pode enviar músicas";
+                else if (code == 401) err = "faça login de novo";
+                else err = "erro " + code;
                 c.disconnect();
             } catch (Exception e) {
                 err = e.getMessage() == null ? "sem conexão" : e.getMessage();
             }
-            js("window.__nativeUpload&&window.__nativeUpload(" + sent + "," + JSONObject.quote(err) + ")");
+            js("window.__nativeUpload&&window.__nativeUpload(" + sent + "," + JSONObject.quote(err) + "," + JSONObject.quote(resp) + ")");
         });
     }
 
@@ -433,6 +436,41 @@ public class MainActivity extends ComponentActivity {
 
         @JavascriptInterface
         public String getConfig() { return srv.configJson().toString(); }
+
+        // ---- som: transição suave e equalizador (guardados no aparelho, aplicados no player) ----
+        /** Cor das barras do Android (topo e navegação) conforme o tema claro/escuro da tela. */
+        @JavascriptInterface
+        public void setBars(String color, boolean light) {
+            main.post(() -> {
+                try {
+                    int c = android.graphics.Color.parseColor(color);
+                    getWindow().setStatusBarColor(c);
+                    getWindow().setNavigationBarColor(c);
+                    if (web != null) web.setBackgroundColor(c);
+                    androidx.core.view.WindowInsetsControllerCompat ic =
+                            androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                    ic.setAppearanceLightStatusBars(light);
+                    ic.setAppearanceLightNavigationBars(light);
+                } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
+        public String eqInfo() { return PlaybackService.eqInfo(MainActivity.this); }
+
+        @JavascriptInterface
+        public void setEq(String json) {
+            getSharedPreferences("sonora", MODE_PRIVATE).edit().putString("eq", json == null ? "{}" : json).apply();
+            PlaybackService s = PlaybackService.instance;
+            if (s != null) s.reloadSettings();
+        }
+
+        @JavascriptInterface
+        public void setCrossfade(int seconds) {
+            getSharedPreferences("sonora", MODE_PRIVATE).edit().putInt("crossfade", Math.max(0, Math.min(12, seconds))).apply();
+            PlaybackService s = PlaybackService.instance;
+            if (s != null) s.reloadSettings();
+        }
 
         /** Sair: esquece a sessão, as playlists guardadas e para a música (o próximo usuário começa limpo). */
         @JavascriptInterface

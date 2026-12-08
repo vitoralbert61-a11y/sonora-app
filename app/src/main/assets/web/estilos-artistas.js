@@ -3,7 +3,8 @@
 // conseguia descobrir o estilo sozinho. Esta lista resolve isso. Para um artista novo, é só
 // colocar o nome dele (como aparece no app) na lista do estilo certo.
 // Também vale para canais que subiram a música (ex.: "RHINO", "Highway to Hell").
-window.ESTILO_ARTISTAS = {
+(function (root) {
+const ESTILO_ARTISTAS = {
   rock_classico: [
     'AC', 'AC/DC', 'Aerosmith', 'Alice Cooper', 'Black Sabbath', 'Bob Seger & The Silver Bullet Band', 'Bon Jovi', 'Boston',
     'Creedence Clearwater Revival', 'Danzig', 'Deep Purple', 'Def Leppard', 'Dire Straits', 'Down Under Devils', 'Eagles',
@@ -100,3 +101,6 @@ window.ESTILO_ARTISTAS = {
   latina: ['Don Miguelo', 'J Balvin', 'Santana', 'Shakira'],
   reggae: ['bool', 'Sean Paul', 'Shaggy'],
 };
+if (typeof module !== 'undefined' && module.exports) module.exports = ESTILO_ARTISTAS;
+else root.ESTILO_ARTISTAS = ESTILO_ARTISTAS;
+})(typeof window !== 'undefined' ? window : globalThis);

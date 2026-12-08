@@ -12,12 +12,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const Estilos = await (async () => {
+  for (const dir of ['./public/', '../app/src/main/assets/web/']) {
+    try {
+      await import(dir + 'estilos-artistas.js'); // define globalThis.ESTILO_ARTISTAS
+      await import(dir + 'estilos.js');          // define globalThis.Estilos
+      if (globalThis.Estilos) return globalThis.Estilos;
+    } catch { /* tenta o próximo */ }
+  }
+  throw new Error('estilos.js não encontrado');
+})();
 
 const PORT = Number(process.env.PORT || 4600);
 const MUSIC_DIR = path.resolve(process.env.MUSIC_DIR || '/music');
 const DATA_DIR = path.resolve(process.env.DATA_DIR || '/data');
 const SCAN_INTERVAL_MIN = Number(process.env.SCAN_INTERVAL_MIN || 30);
 const UPLOAD_SUBDIR = process.env.UPLOAD_SUBDIR || 'Enviadas';
+// estilos que não entram no Sonora (o envio recusa). Ex.: BLOCKED_STYLES="funk,phonk"
+const BLOCKED_STYLES = new Set(String(process.env.BLOCKED_STYLES ?? 'funk,phonk').split(',').map((x) => x.trim()).filter(Boolean));
 
 const AUDIO_EXT = new Set(['.mp3', '.flac', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.wma', '.alac', '.aiff', '.aif', '.webm']);
 const COVER_NAMES = ['cover', 'folder', 'front', 'album', 'capa'];
@@ -439,13 +451,98 @@ app.delete('/api/playlists/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
-// Upload pelo navegador → MUSIC_DIR/Enviadas/<nome do arquivo> (só administrador)
+// ---------- envio de músicas: cada uma vai para a pasta do seu estilo ----------
+// 1) POST /api/upload recebe os arquivos numa área temporária e descobre o estilo de cada um.
+// 2) POST /api/upload/commit move para a pasta do estilo (o app pergunta quando não souber).
+const STAGING = path.join(DATA_DIR, 'envios');
+fs.mkdirSync(STAGING, { recursive: true });
+
+// estilo de cada artista que já está na biblioteca (pela pasta/tag das músicas dele)
+let artistStyleCache = { at: null, map: new Map() };
+function artistStyles() {
+  if (artistStyleCache.at === library.scannedAt) return artistStyleCache.map;
+  const counts = new Map();
+  for (const t of library.tracks) {
+    const st = Estilos.styleOf(t);
+    if (!st) continue;
+    for (const a of [t.artist, t.albumArtist]) {
+      if (!a) continue;
+      const k = Estilos.artistKey(a);
+      if (!counts.has(k)) counts.set(k, new Map());
+      const m = counts.get(k); m.set(st, (m.get(st) || 0) + 1);
+    }
+  }
+  const map = new Map([...counts].map(([k, m]) => [k, [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]]));
+  artistStyleCache = { at: library.scannedAt, map };
+  return map;
+}
+function detectStyle(t) {
+  const st = Estilos.styleOf(t);
+  if (st) return st;
+  const m = artistStyles();
+  for (const a of [t.artist, t.albumArtist]) {
+    if (!a) continue;
+    const k = Estilos.artistKey(a), first = Estilos.artistKey(String(a).split(/[,，]| feat\.? | ft\.? /i)[0]);
+    if (m.has(k)) return m.get(k);
+    if (m.has(first)) return m.get(first);
+  }
+  return null;
+}
+const styleName = (id) => Estilos.STYLE_NAME[id] || id;
+const selectableStyles = () => Estilos.STYLES.filter(([id, name]) => name && !BLOCKED_STYLES.has(id)).map(([id, name]) => ({ id, name }));
+
+// pasta do estilo: usa a que já existe (ex.: "Rock Nacional" → rock) ou cria uma com o nome do estilo
+async function styleFolder(id) {
+  let dirs = [];
+  try { dirs = (await fsp.readdir(MUSIC_DIR, { withFileTypes: true })).filter((d) => d.isDirectory() && !d.name.startsWith('.')).map((d) => d.name); } catch {}
+  const want = Estilos.norm(styleName(id));
+  const found = dirs.find((d) => Estilos.norm(d) === want) || dirs.find((d) => Estilos.styleFromName(d) === id);
+  const name = found || styleName(id).replace(/[\\/:*?"<>|]/g, '_');
+  const abs = path.join(MUSIC_DIR, name);
+  await fsp.mkdir(abs, { recursive: true });
+  return abs;
+}
+// se a pasta do estilo é organizada por artista (só subpastas), a música vai para a subpasta do artista
+async function targetDir(styleDir, artist) {
+  let entries = [];
+  try { entries = await fsp.readdir(styleDir, { withFileTypes: true }); } catch {}
+  const subdirs = entries.filter((e) => e.isDirectory()).length;
+  const files = entries.filter((e) => e.isFile() && AUDIO_EXT.has(path.extname(e.name).toLowerCase())).length;
+  if (subdirs > 0 && files === 0 && artist) {
+    const want = Estilos.artistKey(artist);
+    const existing = entries.find((e) => e.isDirectory() && Estilos.artistKey(e.name) === want);
+    const d = path.join(styleDir, existing ? existing.name : artist.replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 80) || 'Outros');
+    await fsp.mkdir(d, { recursive: true });
+    return d;
+  }
+  return styleDir;
+}
+async function moveFile(src, destDir, name) {
+  const ext = path.extname(name), base = path.basename(name, ext);
+  let dest = path.join(destDir, name), n = 2;
+  // a mesma música já está lá (mesmo nome e tamanho): não duplica
+  try { if ((await fsp.stat(dest)).size === (await fsp.stat(src)).size) { await fsp.unlink(src); return dest; } } catch {}
+  while (fs.existsSync(dest)) dest = path.join(destDir, `${base} (${n++})${ext}`);
+  try { await fsp.rename(src, dest); }
+  catch (e) {
+    if (e.code !== 'EXDEV') throw e;
+    await fsp.copyFile(src, dest); await fsp.unlink(src); // pastas em discos diferentes
+  }
+  return dest;
+}
+async function cleanStaging() {
+  try {
+    for (const d of await fsp.readdir(STAGING)) {
+      const p = path.join(STAGING, d);
+      const st = await fsp.stat(p);
+      if (Date.now() - st.mtimeMs > 24 * 3600 * 1000) await fsp.rm(p, { recursive: true, force: true });
+    }
+  } catch {}
+}
+
 const upload = multer({
   storage: multer.diskStorage({
-    destination: (req, file, cb) => {
-      const dir = path.join(MUSIC_DIR, UPLOAD_SUBDIR);
-      fs.mkdir(dir, { recursive: true }, (err) => cb(err, dir));
-    },
+    destination: (req, file, cb) => cb(null, req.batchDir),
     filename: (req, file, cb) => {
       // multer entrega o nome em latin1; converte para UTF-8 (acentos)
       const name = Buffer.from(file.originalname, 'latin1').toString('utf8').replace(/[\\/:*?"<>|]/g, '_');
@@ -455,11 +552,53 @@ const upload = multer({
   fileFilter: (req, file, cb) => cb(null, AUDIO_EXT.has(path.extname(file.originalname).toLowerCase())),
   limits: { fileSize: 1024 * 1024 * 1024 },
 });
-app.post('/api/upload', adminOnly, upload.array('files', 200), (req, res) => {
-  const n = (req.files || []).length;
-  log(`Upload de ${req.user.username}: ${n} arquivo(s)`);
-  if (n) runScan();
-  res.json({ received: n });
+function newBatch(req, res, next) {
+  req.batch = crypto.randomBytes(8).toString('hex');
+  req.batchDir = path.join(STAGING, req.batch);
+  fs.mkdir(req.batchDir, { recursive: true }, next);
+}
+const batchPath = (b) => (/^[a-f0-9]{16}$/.test(String(b)) ? path.join(STAGING, b) : null);
+
+app.post('/api/upload', adminOnly, newBatch, upload.array('files', 200), async (req, res) => {
+  cleanStaging();
+  const items = [];
+  for (const f of req.files || []) {
+    let t = { title: path.basename(f.filename, path.extname(f.filename)), artist: '', album: '', albumArtist: '', genre: '', year: 0, path: f.filename };
+    try {
+      const c = (await parseFile(f.path, { duration: false, skipCovers: true })).common;
+      t = { ...t, title: c.title || t.title, artist: c.artist || c.albumartist || '', album: c.album || '', albumArtist: c.albumartist || '', genre: (c.genre && c.genre[0]) || '', year: c.year || 0 };
+    } catch {}
+    const st = detectStyle(t);
+    items.push({ file: f.filename, title: t.title, artist: t.artist, style: st, styleName: st ? styleName(st) : '', status: !st ? 'unknown' : BLOCKED_STYLES.has(st) ? 'blocked' : 'ok' });
+  }
+  log(`Envio de ${req.user.username}: ${items.length} arquivo(s) (${items.filter((i) => i.status === 'unknown').length} sem estilo, ${items.filter((i) => i.status === 'blocked').length} recusado(s))`);
+  res.json({ batch: req.batch, received: items.length, items, styles: selectableStyles() });
+});
+
+app.post('/api/upload/commit', adminOnly, async (req, res) => {
+  const b = req.body || {};
+  const dir = batchPath(b.batch);
+  if (!dir || !fs.existsSync(dir)) return res.status(404).json({ error: 'Envio não encontrado (expira em 24 h)' });
+  const choices = b.choices && typeof b.choices === 'object' ? b.choices : {};
+  const saved = [], skipped = [];
+  for (const name of await fsp.readdir(dir)) {
+    const src = path.join(dir, name);
+    let t = { title: name, artist: '', album: '', albumArtist: '', genre: '', year: 0, path: name };
+    try {
+      const c = (await parseFile(src, { duration: false, skipCovers: true })).common;
+      t = { ...t, title: c.title || name, artist: c.artist || c.albumartist || '', album: c.album || '', albumArtist: c.albumartist || '', genre: (c.genre && c.genre[0]) || '', year: c.year || 0 };
+    } catch {}
+    // escolha da pessoa (estilo ou "" = não salvar) vale mais que o estilo descoberto
+    let st = Object.prototype.hasOwnProperty.call(choices, name) ? choices[name] : detectStyle(t);
+    if (st && !Estilos.STYLE_NAME[st]) st = null;
+    if (!st || BLOCKED_STYLES.has(st)) { skipped.push({ file: name, style: st }); await fsp.unlink(src).catch(() => {}); continue; }
+    const dest = await moveFile(src, await targetDir(await styleFolder(st), t.albumArtist || t.artist), name);
+    saved.push({ file: name, style: st, styleName: styleName(st), path: path.relative(MUSIC_DIR, dest) });
+  }
+  await fsp.rm(dir, { recursive: true, force: true });
+  if (saved.length) runScan();
+  log(`Envio salvo: ${saved.length} música(s), ${skipped.length} descartada(s)`);
+  res.json({ saved, skipped });
 });
 
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: 0 }));
