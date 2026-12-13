@@ -22,7 +22,10 @@ import java.util.Map;
  * cookie de login e as chamadas HTTP.
  */
 public final class Server {
-    public static final String DEFAULT_HOME = "http://192.168.0.249:4600";
+    /** Sem endereço padrão: na primeira vez o app pede o endereço do servidor. */
+    public static final String DEFAULT_HOME = "";
+    /** Endereço que vinha fixo nas versões até a 1.9 (só para quem já usava o app). */
+    private static final String LEGACY_HOME = "http://192.168.0.249:4600";
 
     private static Server inst;
 
@@ -36,6 +39,8 @@ public final class Server {
 
     private Server(Context c) {
         sp = c.getSharedPreferences("sonora", Context.MODE_PRIVATE);
+        // quem já usava o app (tem login salvo) e nunca mudou o endereço continua no de antes
+        if (!sp.contains("home") && sp.contains("cookie")) sp.edit().putString("home", LEGACY_HOME).apply();
     }
 
     public String home() { return sp.getString("home", DEFAULT_HOME); }

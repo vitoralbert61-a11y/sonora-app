@@ -31,6 +31,7 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 3
       - name: Guardar o APK na branch "apk"
+        if: github.ref == 'refs/heads/main'
         run: |
           mkdir /tmp/out && cp app/build/outputs/apk/debug/app-debug.apk /tmp/out/Sonora.apk
           cd /tmp/out
@@ -40,3 +41,22 @@ jobs:
           git add Sonora.apk
           git commit -q -m "APK de ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" apk
+
+      # .aab assinado para a Play Store: só roda se os Secrets da chave de upload existirem (ver LEIA-ME)
+      - name: Gerar o .aab da Play Store
+        env:
+          KS_B64: ${{ secrets.SONORA_UPLOAD_KEYSTORE_B64 }}
+          SONORA_KEYSTORE_PASSWORD: ${{ secrets.SONORA_KEYSTORE_PASSWORD }}
+          SONORA_KEY_ALIAS: ${{ secrets.SONORA_KEY_ALIAS }}
+          SONORA_KEY_PASSWORD: ${{ secrets.SONORA_KEY_PASSWORD }}
+        if: env.KS_B64 != ''
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          SONORA_KEYSTORE="$RUNNER_TEMP/upload.jks" gradle bundleRelease --no-daemon --stacktrace
+          rm -f "$RUNNER_TEMP/upload.jks"
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('app/build/outputs/bundle/release/*.aab') != ''
+        with:
+          name: Sonora-aab
+          path: app/build/outputs/bundle/release/*.aab
+          retention-days: 7

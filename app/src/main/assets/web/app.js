@@ -2018,11 +2018,11 @@ function settingsSheet(first) {
   let c = {};
   try { c = JSON.parse(N.getConfig()); } catch {}
   sheet('Servidor', '', [], `<form id="cfgForm">
-      <label class="lbl">Endereço em casa</label>
-      <input type="text" id="cfgHome" placeholder="192.168.0.249:4600" value="${esc(c.home || '')}" autocapitalize="off" autocorrect="off">
-      <label class="lbl">Endereço fora de casa (Tailscale)</label>
+      <label class="lbl">Endereço do servidor</label>
+      <input type="text" id="cfgHome" placeholder="192.168.0.10:4600" value="${esc(c.home || '')}" autocapitalize="off" autocorrect="off">
+      <label class="lbl">Endereço fora de casa (opcional, ex.: Tailscale)</label>
       <input type="text" id="cfgRemote" placeholder="100.x.x.x:4600" value="${esc(c.remote || '')}" autocapitalize="off" autocorrect="off">
-      <p class="t2">${first ? 'Confira o endereço do seu Sonora.' : `Conectado agora em: <b>${esc(c.active || 'nenhum')}</b>`}<br>O app tenta o de casa primeiro e, se não achar, usa o do Tailscale.</p>
+      <p class="t2">${first ? 'Confira o endereço do seu Sonora.' : `Conectado agora em: <b>${esc(c.active || 'nenhum')}</b>`}<br>O app tenta o primeiro e, se não achar, usa o de fora de casa.</p>
       <button class="pill white" type="submit">Salvar</button>
       ${S.downloads.size ? `<button class="pill" type="button" id="cfgClear" style="color:var(--accent)">Apagar todos os downloads (${S.downloads.size})</button>` : ''}
     </form>`, (b) => {
@@ -2333,4 +2333,6 @@ function afterAuth(a) {
   const authP = api('auth', { raw: true }).catch(() => null);
   if (N && S.user) start();
   afterAuth(await authP);
+  // primeira vez no app, sem servidor configurado: já abre a tela do endereço
+  if (N) { try { const c = JSON.parse(N.getConfig()); if (!c.home && !c.remote) settingsSheet(true); } catch {} }
 })();

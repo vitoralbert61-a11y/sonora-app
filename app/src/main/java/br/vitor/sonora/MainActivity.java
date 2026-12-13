@@ -9,7 +9,6 @@ import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.PowerManager;
 import android.provider.Settings;
 import android.content.pm.PackageManager;
 import android.os.Handler;
@@ -21,6 +20,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
@@ -28,6 +28,9 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
 import androidx.media3.session.MediaController;
@@ -58,6 +61,7 @@ public class MainActivity extends ComponentActivity {
     private static final String START = "https://" + HOST + "/assets/web/index.html";
 
     private WebView web;
+    private FrameLayout root;
     private MediaController ctl;
     private ListenableFuture<MediaController> ctlFuture;
     private final List<Consumer<MediaController>> waiting = new ArrayList<>();
@@ -80,7 +84,18 @@ public class MainActivity extends ComponentActivity {
 
         web = new WebView(this);
         web.setBackgroundColor(0xFF0F1115);
-        setContentView(web);
+        // Android 15+ desenha o app atrás das barras do sistema: a tela fica dentro de um
+        // fundo com margem do tamanho das barras (e do teclado, quando aberto).
+        root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF0F1115);
+        root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            v.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+            return WindowInsetsCompat.CONSUMED;
+        });
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -194,25 +209,13 @@ public class MainActivity extends ComponentActivity {
 
     // ---------------- segundo plano ----------------
 
-    private boolean batteryOk() {
-        try {
-            PowerManager pm = getSystemService(PowerManager.class);
-            return pm.isIgnoringBatteryOptimizations(getPackageName());
-        } catch (Exception e) {
-            return true;
-        }
-    }
+    /** O player roda como serviço de mídia em primeiro plano, então toca com a tela desligada
+     *  sem pedir para o app sair da economia de bateria (a Play Store não aceita esse pedido aqui). */
+    private boolean batteryOk() { return true; }
 
-    /** Abre o pedido do Android para o app não ser "economizado" (senão a música para com a tela desligada). */
-    @SuppressLint("BatteryLife")
+    /** Abre a tela geral de bateria do Android, sem pedir a permissão especial. */
     private void askBattery() {
-        if (batteryOk()) return;
-        try {
-            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.parse("package:" + getPackageName())));
-        } catch (Exception e) {
-            try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { }
-        }
+        try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { }
     }
 
     private void askPermissionsOnce() {
@@ -221,10 +224,6 @@ public class MainActivity extends ComponentActivity {
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             sp.edit().putBoolean("askedNotif", true).apply();
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
-        }
-        if (!sp.getBoolean("askedBattery", false) && !batteryOk()) {
-            sp.edit().putBoolean("askedBattery", true).apply();
-            main.postDelayed(this::askBattery, 1500);
         }
     }
 
@@ -447,6 +446,7 @@ public class MainActivity extends ComponentActivity {
                     getWindow().setStatusBarColor(c);
                     getWindow().setNavigationBarColor(c);
                     if (web != null) web.setBackgroundColor(c);
+                    if (root != null) root.setBackgroundColor(c);
                     androidx.core.view.WindowInsetsControllerCompat ic =
                             androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
                     ic.setAppearanceLightStatusBars(light);
