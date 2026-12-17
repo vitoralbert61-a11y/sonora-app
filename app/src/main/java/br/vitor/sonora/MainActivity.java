@@ -477,7 +477,25 @@ public class MainActivity extends ComponentActivity {
         public void logout() {
             srv.clearCookie();
             cacheFile("playlists.json").delete();
+            if (srv.demo()) {
+                // saindo da demonstração: some com tudo que era das músicas de exemplo
+                srv.setDemo(false);
+                cacheFile("library.json").delete();
+                DemoServer d = DemoServer.get(MainActivity.this);
+                for (String id : d.trackIds()) if (dl.file(id) != null) dl.remove(id);
+                d.reset();
+            }
             withCtl(c -> { c.stop(); c.clearMediaItems(); });
+        }
+
+        /** Entra no modo demonstração (músicas de exemplo, sem servidor). */
+        @JavascriptInterface
+        public void startDemo() {
+            srv.clearCookie();
+            cacheFile("library.json").delete();
+            cacheFile("playlists.json").delete();
+            DemoServer.get(MainActivity.this).reset();
+            srv.setDemo(true);
         }
 
         @JavascriptInterface

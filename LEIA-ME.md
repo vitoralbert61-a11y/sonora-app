@@ -32,6 +32,11 @@ O APK de teste é assinado sempre com a mesma chave (`app/sonora.keystore`). Por
 - `Server.java` — os endereços, o login e as chamadas ao servidor.
 - `Downloads.java` — as músicas offline e o cache de capas.
 
+## Modo demonstração
+Sem servidor, o app oferece **"Experimentar sem servidor"**: ele liga um servidor de mentira dentro do próprio app (`DemoServer.java`, só em 127.0.0.1) com 9 músicas de exemplo em `app/src/main/assets/demo/`. Playlists e gostos da demonstração ficam no celular; **"Sair da demonstração"** apaga tudo isso.
+
+As músicas e as capas foram geradas por código (`tools/demo/synth.py` e `tools/demo/covers.py`), então não têm direitos de terceiros. Para refazer: gere os `.wav` e as capas, monte as pastas `Eletrônica/`, `Flashback/` e `Instrumental/` em mp3, rode o servidor com `MUSIC_DIR` nelas e salve o `/api/library` como `assets/demo/library.json` (cada música vira `<id>.mp3`, e o campo `cover` aponta para a capa).
+
 ## Publicar na Play Store
 A Play Store recebe um arquivo `.aab` assinado com uma **chave de upload** que fica só com você (fora do GitHub).
 

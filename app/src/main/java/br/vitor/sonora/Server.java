@@ -35,9 +35,11 @@ public final class Server {
     }
 
     private final SharedPreferences sp;
+    private final Context app;
     private volatile String active;
 
     private Server(Context c) {
+        app = c;
         sp = c.getSharedPreferences("sonora", Context.MODE_PRIVATE);
         // quem já usava o app (tem login salvo) e nunca mudou o endereço continua no de antes
         if (!sp.contains("home") && sp.contains("cookie")) sp.edit().putString("home", LEGACY_HOME).apply();
@@ -49,8 +51,16 @@ public final class Server {
     public void clearCookie() { sp.edit().remove("cookie").apply(); }
     public String activeOrEmpty() { String a = active; return a == null ? "" : a; }
 
+    /** Modo demonstração: o app usa o servidor de exemplo que roda dentro dele (DemoServer). */
+    public boolean demo() { return sp.getBoolean("demo", false); }
+
+    public void setDemo(boolean on) {
+        sp.edit().putBoolean("demo", on).apply();
+        synchronized (this) { active = null; }
+    }
+
     public void setConfig(String home, String remote) {
-        sp.edit().putString("home", clean(home)).putString("remote", clean(remote)).apply();
+        sp.edit().putString("home", clean(home)).putString("remote", clean(remote)).putBoolean("demo", false).apply();
         synchronized (this) { active = null; }
     }
 
@@ -77,6 +87,7 @@ public final class Server {
 
     /** Endereço em uso; na primeira vez (ou depois de uma falha) testa casa → Tailscale. */
     public synchronized String base() {
+        if (demo()) return DemoServer.get(app).url();
         if (active != null) return active;
         List<String> c = candidates();
         for (String b : c) {
@@ -200,7 +211,8 @@ public final class Server {
         try {
             o.put("home", home());
             o.put("remote", remote());
-            o.put("active", activeOrEmpty());
+            o.put("active", demo() ? "demonstração" : activeOrEmpty());
+            o.put("demo", demo());
         } catch (Exception ignored) { }
         return o;
     }

@@ -439,6 +439,10 @@ body.sheet-open .toast { top: calc(var(--safe-t) + 14px); bottom: auto; }
 /* Início: saudação e "Continuar ouvindo" */
 .greet { padding: 2px 16px 10px; }
 .greet-hi { font-size: 24px; font-weight: 800; letter-spacing: -.4px; }
+.demo-note { display: flex; gap: 10px; align-items: flex-start; text-align: left; margin: 0 16px 14px; padding: 10px 12px; width: calc(100% - 32px);
+  border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); color: var(--muted); font: inherit; font-size: 13px; line-height: 1.35; cursor: pointer; }
+.demo-note svg { width: 18px; height: 18px; flex: none; margin-top: 1px; color: var(--accent); }
+.demo-note b { color: var(--text); }
 .cont { display: flex; align-items: center; gap: 14px; margin: 0 16px 14px; padding: 10px 12px 10px 10px; border-radius: 12px;
   background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 28%, var(--bg3)), var(--bg3)); cursor: pointer; }
 .cont .cont-pic { width: 64px; height: 64px; border-radius: 8px; }

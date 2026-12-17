@@ -564,6 +564,7 @@ function renderHome() {
   const cur = S.byId.get(S.queue[S.index]);
   view.innerHTML =
     `<div class="greet"><div class="greet-hi">${greeting()}${S.user ? ', ' + esc(firstName(S.user.name)) : ''}</div></div>` +
+    (isDemo() ? `<button class="demo-note" id="demoNote">${ICON.server}<span><b>Modo demonstração.</b> Você está ouvindo músicas de exemplo. Toque aqui para conectar o seu servidor Sonora.</span></button>` : '') +
     (cur && on('continue') && !S.homeChip ? `<section class="cont" id="contCard">${img(cur.id, 'cont-pic')}
       <div class="cont-meta"><div class="kicker">Continuar ouvindo</div><div class="t1">${esc(cur.title)}</div><div class="t2">${esc(cur.artist)}${S.ctxLabel ? ' • ' + esc(S.ctxLabel) : ''}</div>
       <div class="cont-bar"><i style="width:${playing.dur ? Math.min(100, (playing.pos / playing.dur) * 100) : 0}%"></i></div></div>
@@ -578,6 +579,8 @@ function renderHome() {
     (pls.length && on('playlists') && !S.homeChip ? shelf('Suas playlists', pls.map(tilePlaylist).join(''), { more: 'data-goto="playlists"' }) : '') +
     `<div class="home-edit"><button class="more-btn" id="homeEdit">${ICON.edit} Personalizar o Início</button></div>`;
   $('#homeEdit').onclick = () => lookSheet(true);
+  const dn = $('#demoNote');
+  if (dn) dn.onclick = () => settingsSheet(false);
   const cc = $('#contCard');
   if (cc) cc.onclick = (e) => { if (e.target.closest('#contPlay')) togglePlay(); else openLayer('full', $('#full')); };
   const qpBtn = $('#qpPlay');
@@ -1103,12 +1106,20 @@ function mainMenu() {
     ['me', 'Minha conta', ICON.artist, () => accountSheet(), true],
     ...(N ? [['srv', 'Servidor', ICON.server, () => settingsSheet(false), true]] : []),
     ...(N && N.batteryOk && !N.batteryOk() ? [['bat', 'Permitir tocar com a tela desligada', ICON.clock, () => N.askBattery()]] : []),
-    ['out', 'Sair', ICON.logout, logout, false, 'danger'],
+    ['out', isDemo() ? 'Sair da demonstração' : 'Sair', ICON.logout, logout, false, 'danger'],
   ]);
 }
 
 // ---------------- usuários ----------------
 const isAdmin = () => !!(S.user && S.user.admin);
+const isDemo = () => !!(S.user && S.user.demo);
+/** Modo demonstração: o app passa a usar as músicas de exemplo que vêm dentro dele. */
+function startDemo() {
+  if (!N || !N.startDemo) return;
+  N.startDemo();
+  gstore.set('user', null);
+  location.reload();
+}
 function avatarHtml(u, size = 30) {
   const letter = esc((u.name || u.username || 'S').trim().charAt(0).toUpperCase() || 'S');
   return `<div class="avatar" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.45)}px;display:grid;place-items:center;margin:0;background:hsl(${hue(u.username || u.name || 'S')},65%,62%)">${letter}</div>`;
@@ -2022,12 +2033,22 @@ function settingsSheet(first) {
       <input type="text" id="cfgHome" placeholder="192.168.0.10:4600" value="${esc(c.home || '')}" autocapitalize="off" autocorrect="off">
       <label class="lbl">Endereço fora de casa (opcional, ex.: Tailscale)</label>
       <input type="text" id="cfgRemote" placeholder="100.x.x.x:4600" value="${esc(c.remote || '')}" autocapitalize="off" autocorrect="off">
-      <p class="t2">${first ? 'Confira o endereço do seu Sonora.' : `Conectado agora em: <b>${esc(c.active || 'nenhum')}</b>`}<br>O app tenta o primeiro e, se não achar, usa o de fora de casa.</p>
+      <p class="t2">${c.demo ? 'Agora você está no <b>modo demonstração</b>. Coloque o endereço do seu Sonora e toque em Salvar para usar as suas músicas.' : first ? 'Confira o endereço do seu Sonora.' : `Conectado agora em: <b>${esc(c.active || 'nenhum')}</b>`}<br>O app tenta o primeiro e, se não achar, usa o de fora de casa.</p>
       <button class="pill white" type="submit">Salvar</button>
+      ${!c.demo && N.startDemo && !(S.user && !isDemo()) ? `<p class="t2" style="margin-top:14px">Ainda não tem um servidor Sonora? Experimente o app com algumas músicas de exemplo.</p><button class="pill" type="button" id="cfgDemo">Experimentar sem servidor</button>` : ''}
       ${S.downloads.size ? `<button class="pill" type="button" id="cfgClear" style="color:var(--accent)">Apagar todos os downloads (${S.downloads.size})</button>` : ''}
     </form>`, (b) => {
+    const demoBtn = b.querySelector('#cfgDemo');
+    if (demoBtn) demoBtn.onclick = startDemo;
     b.querySelector('#cfgForm').onsubmit = async (e) => {
       e.preventDefault();
+      if (c.demo) {
+        // sai da demonstração e vai para o login do servidor de verdade
+        try { N.logout(); } catch {}
+        N.setConfig(JSON.stringify({ home: b.querySelector('#cfgHome').value, remote: b.querySelector('#cfgRemote').value }));
+        gstore.set('user', null);
+        return location.reload();
+      }
       N.setConfig(JSON.stringify({ home: b.querySelector('#cfgHome').value, remote: b.querySelector('#cfgRemote').value }));
       closeSheet();
       toast('Conectando…');
@@ -2281,6 +2302,7 @@ $('#loginForm').onsubmit = async (e) => {
   } catch (e2) { err.textContent = e2.message; }
 };
 $('#loginSrv').onclick = () => { if (N) settingsSheet(true); };
+$('#loginDemo').onclick = startDemo;
 
 // ---------------- início ----------------
 let started = false;
@@ -2334,5 +2356,5 @@ function afterAuth(a) {
   if (N && S.user) start();
   afterAuth(await authP);
   // primeira vez no app, sem servidor configurado: já abre a tela do endereço
-  if (N) { try { const c = JSON.parse(N.getConfig()); if (!c.home && !c.remote) settingsSheet(true); } catch {} }
+  if (N) { try { const c = JSON.parse(N.getConfig()); if (!c.home && !c.remote && !c.demo) settingsSheet(true); } catch {} }
 })();
