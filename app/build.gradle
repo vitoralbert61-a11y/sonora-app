@@ -10,8 +10,8 @@ android {
         applicationId 'br.vitor.sonora'
         minSdk 26
         targetSdk 36
-        versionCode 12
-        versionName '1.11'
+        versionCode 13
+        versionName '1.12'
     }
 
     // Chave de upload da Play Store: fica FORA do GitHub. O Actions recebe pelos Secrets
@@ -38,9 +38,24 @@ android {
     }
     buildTypes {
         debug { signingConfig signingConfigs.fixa }
+        // Play Store: R8 encolhe e otimiza o código e tira os recursos que não são usados
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (uploadKs) signingConfig signingConfigs.upload
+        }
+        // APK de instalar à mão (branch "apk"): igual ao da loja (sem modo de depuração, com R8),
+        // mas assinado com a chave fixa para instalar por cima das versões anteriores
+        otimizado {
+            initWith release
+            signingConfig signingConfigs.fixa
+            matchingFallbacks = ['release']
+        }
+    }
+    packaging {
+        resources {
+            excludes += ['/META-INF/{AL2.0,LGPL2.1}', '/META-INF/*.version', '/kotlin/**', 'DebugProbesKt.bin']
         }
     }
     compileOptions {
@@ -48,7 +63,7 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     // as músicas da demonstração ficam sem compressão no APK (o player pula direto para qualquer ponto)
-    androidResources { noCompress += ['mp3'] }
+    androidResources { noCompress += ['mp3', 'ogg'] }
     lint { abortOnError false; checkReleaseBuilds false }
 }
 

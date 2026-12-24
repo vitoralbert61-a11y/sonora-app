@@ -318,7 +318,7 @@ public final class DemoServer {
     private void stream(String id, Req r, OutputStream out) throws IOException {
         library();
         if (!coverOf.containsKey(id)) { send(out, 404, "text/plain", new byte[0]); return; }
-        String name = "demo/" + id + ".mp3";
+        String name = "demo/" + id + ".ogg";
         long size;
         try (android.content.res.AssetFileDescriptor fd = assets.openFd(name)) {
             size = fd.getLength();
@@ -345,7 +345,7 @@ public final class DemoServer {
         long len = end - start + 1;
         StringBuilder h = new StringBuilder();
         h.append(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
-        h.append("Content-Type: audio/mpeg\r\nAccept-Ranges: bytes\r\nContent-Length: ").append(len).append("\r\n");
+        h.append("Content-Type: audio/ogg\r\nAccept-Ranges: bytes\r\nContent-Length: ").append(len).append("\r\n");
         if (partial) h.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(size).append("\r\n");
         h.append("Connection: close\r\n\r\n");
         out.write(h.toString().getBytes(StandardCharsets.UTF_8));

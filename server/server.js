@@ -3,6 +3,7 @@
 // e serve a interface web + uma API simples.
 
 import express from 'express';
+import compression from 'compression';
 import multer from 'multer';
 import { parseFile } from 'music-metadata';
 import crypto from 'node:crypto';
@@ -265,6 +266,9 @@ const savePlaylists = (u) => writeJSON(path.join(userDir(u), 'playlists.json'), 
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', true);
+// compacta as respostas de texto (a biblioteca em JSON fica ~8x menor): abre mais rápido pela
+// Tailscale e no 4G. Música e capas já são comprimidas e passam direto.
+app.use(compression({ threshold: 1024 }));
 app.use(express.json({ limit: '2mb' }));
 
 // estado do acesso: precisa criar o administrador? quem está logado?

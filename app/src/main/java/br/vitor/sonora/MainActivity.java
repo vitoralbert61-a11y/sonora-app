@@ -398,11 +398,24 @@ public class MainActivity extends ComponentActivity {
                 boolean offline = false;
                 boolean cacheable = "GET".equals(method) && ("library".equals(path) || "playlists".equals(path));
                 try {
+                    // biblioteca e playlists: manda a etiqueta da cópia guardada; se nada mudou o
+                    // servidor responde 304 (poucos bytes) e o app usa o que já tem
+                    String kept = cacheable ? readCache(path + ".json") : null;
+                    String tag = kept != null ? readCache(path + ".etag") : null;
                     Server.Resp r = srv.request(method, "/api/" + path,
-                            body == null || body.isEmpty() ? null : body.getBytes(StandardCharsets.UTF_8));
+                            body == null || body.isEmpty() ? null : body.getBytes(StandardCharsets.UTF_8), tag);
                     status = r.status;
-                    text = r.text();
-                    if (cacheable && status == 200) writeCache(path + ".json", text);
+                    if (status == 304 && kept != null) {
+                        status = 200;
+                        text = kept;
+                    } else {
+                        text = r.text();
+                        if (cacheable && status == 200) {
+                            writeCache(path + ".json", text);
+                            if (r.etag != null) writeCache(path + ".etag", r.etag);
+                            else cacheFile(path + ".etag").delete();
+                        }
+                    }
                 } catch (Exception e) {
                     String cached = cacheable ? readCache(path + ".json") : null;
                     if (cacheable) {

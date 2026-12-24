@@ -188,6 +188,7 @@ public final class Downloads {
                     int n;
                     while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                 }
+                shrinkCover(part);
                 part.renameTo(f);
             } else if (code == 404) {
                 coverMiss.add(id);
@@ -195,6 +196,49 @@ public final class Downloads {
             c.disconnect();
         } catch (Exception ignored) { }
         return f.exists() ? f : null;
+    }
+
+    /** Maior lado guardado das capas: nítido na tela do player e leve para as listas e a notificação. */
+    private static final int COVER_MAX = 800;
+
+    /**
+     * Capas embutidas nas músicas às vezes vêm enormes (3000 px, vários MB). Guarda uma versão de até
+     * 800 px: a tela rola mais leve, gasta menos memória e o cache ocupa bem menos espaço.
+     */
+    private static void shrinkCover(File f) {
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(f.getPath(), o);
+            int w = o.outWidth, h = o.outHeight;
+            if (w <= 0 || h <= 0) return;
+            if (Math.max(w, h) <= COVER_MAX && f.length() <= 250 * 1024) return; // já é leve
+            int sample = 1;
+            while (Math.max(w, h) / (sample * 2) >= COVER_MAX) sample *= 2;
+            o = new android.graphics.BitmapFactory.Options();
+            o.inSampleSize = sample;
+            android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeFile(f.getPath(), o);
+            if (b == null) return;
+            float k = Math.min(1f, (float) COVER_MAX / Math.max(b.getWidth(), b.getHeight()));
+            if (k < 1f) {
+                android.graphics.Bitmap s = android.graphics.Bitmap.createScaledBitmap(b,
+                        Math.max(1, Math.round(b.getWidth() * k)), Math.max(1, Math.round(b.getHeight() * k)), true);
+                if (s != b) b.recycle();
+                b = s;
+            }
+            File tmp = new File(f.getPath() + ".jpg");
+            try (OutputStream out = new FileOutputStream(tmp)) {
+                b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, out);
+            }
+            b.recycle();
+            if (tmp.length() > 0 && tmp.length() < f.length()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.renameTo(f);
+            } else {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        } catch (Throwable ignored) { } // capa estranha ou sem memória: fica a original
     }
 
     public static File cachedCover(Context ctx, String id) {

@@ -206,7 +206,7 @@ public class PlaybackService extends MediaSessionService {
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 if (p != player) return;
-                if (isPlaying) { netRetries = 0; waitingNetwork = false; }
+                if (isPlaying) { netRetries = 0; waitingNetwork = false; wakeTick(); }
                 else if (fadeOut != null) endFade(); // pausou no meio da transição: corta a música antiga
             }
 
@@ -214,6 +214,7 @@ public class PlaybackService extends MediaSessionService {
             public void onPositionDiscontinuity(@NonNull Player.PositionInfo o, @NonNull Player.PositionInfo n, int reason) {
                 // pulou/voltou/avançou: a música preparada para a transição não serve mais
                 if (p == player && reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) { dropPreload(preload); if (fadeOut != null) endFade(); }
+                if (p == player) wakeTick();
             }
 
             @Override
@@ -225,24 +226,38 @@ public class PlaybackService extends MediaSessionService {
         return p;
     }
 
-    /** Verifica 4x por segundo se está na hora da transição e anima os volumes. */
+    /**
+     * Relógio da transição suave. Só fica ligado quando precisa: com o crossfade desligado ou a música
+     * parada ele dorme (economiza bateria), e longe do fim da música acorda poucas vezes.
+     */
     private void tick() {
         main.removeCallbacks(tick);
+        long next;
         try {
-            if (fadeOut != null) stepFade();
-            else checkCrossfade();
-        } catch (Exception ignored) { }
-        main.postDelayed(tick, fadeOut != null ? 50 : 250);
+            if (fadeOut != null) { stepFade(); next = fadeOut != null ? 50 : 250; }
+            else next = checkCrossfade();
+        } catch (Exception e) { next = 1000; }
+        if (next > 0) main.postDelayed(tick, next);
     }
 
-    private void checkCrossfade() {
-        if (crossfadeMs <= 0 || player == null || !player.isPlaying()) return;
-        if (player.getRepeatMode() == Player.REPEAT_MODE_ONE || player.getShuffleModeEnabled()) return;
+    /** Religa o relógio (ao tocar, ao mudar de música ou ao mexer no crossfade). */
+    private void wakeTick() {
+        main.removeCallbacks(tick);
+        main.post(tick);
+    }
+
+    /** Retorna em quantos ms olhar de novo (0 = dormir até alguém religar). */
+    private long checkCrossfade() {
+        if (crossfadeMs <= 0 || player == null || !player.isPlaying()) return 0;
+        if (player.getRepeatMode() == Player.REPEAT_MODE_ONE || player.getShuffleModeEnabled()) return 2000;
         long dur = player.getDuration(), pos = player.getCurrentPosition();
-        if (dur == C.TIME_UNSET || dur < crossfadeMs * 2L + 4000) return;
+        if (dur == C.TIME_UNSET) return 1000;
+        if (dur < crossfadeMs * 2L + 4000) return 2000;
         int next = player.getNextMediaItemIndex();
-        if (next == C.INDEX_UNSET) return;
+        if (next == C.INDEX_UNSET) return 2000;
         long left = dur - pos;
+        long far = left - (crossfadeMs + 6000L);
+        if (far > 1000) return Math.min(5000, Math.max(250, far / 2)); // ainda longe do fim
         String nextId = player.getMediaItemAt(next).mediaId;
         // uns segundos antes, prepara a próxima música em outro player (ainda parado)
         if (left <= crossfadeMs + 6000 && (preload == null || !nextId.equals(preloadId))) {
@@ -259,6 +274,7 @@ public class PlaybackService extends MediaSessionService {
         }
         if (left <= crossfadeMs && preload != null && nextId.equals(preloadId)
                 && preload.getPlaybackState() == Player.STATE_READY) startFade();
+        return fadeOut != null ? 50 : 250;
     }
 
     /** Começa a transição: o player novo vira o da sessão (notificação já mostra a próxima música). */
@@ -335,6 +351,7 @@ public class PlaybackService extends MediaSessionService {
             crossfadeMs = prefs.getInt("crossfade", 0) * 1000;
             if (crossfadeMs <= 0) dropPreload(preload);
             for (Equalizer e : eqs.values()) applyEq(e);
+            wakeTick();
         });
     }
 

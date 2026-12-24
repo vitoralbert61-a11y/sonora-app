@@ -142,11 +142,20 @@ public final class Server {
     public static final class Resp {
         public int status;
         public byte[] body;
+        public String etag;
         public String text() { return new String(body, StandardCharsets.UTF_8); }
     }
 
     /** Requisição com corpo pequeno (JSON). Se o endereço atual falhar, tenta o outro uma vez. */
     public Resp request(String method, String path, byte[] body) throws IOException {
+        return request(method, path, body, null);
+    }
+
+    /**
+     * Com ifNoneMatch (a "etiqueta" da última resposta), o servidor responde 304 quando nada mudou
+     * e não manda a biblioteca inteira de novo.
+     */
+    public Resp request(String method, String path, byte[] body, String ifNoneMatch) throws IOException {
         IOException last = null;
         for (int attempt = 0; attempt < 3; attempt++) {
             if (attempt > 0) { try { Thread.sleep(800L * attempt); } catch (InterruptedException ignored) { } }
@@ -154,6 +163,7 @@ public final class Server {
             if (b.isEmpty()) throw new IOException("Servidor não configurado");
             try {
                 HttpURLConnection c = open(b + path, method, 4000, 20000);
+                if (ifNoneMatch != null && !ifNoneMatch.isEmpty()) c.setRequestProperty("If-None-Match", ifNoneMatch);
                 if (body != null) {
                     c.setDoOutput(true);
                     c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -163,8 +173,13 @@ public final class Server {
                 Resp r = new Resp();
                 r.status = c.getResponseCode();
                 saveCookie(c);
-                InputStream in = r.status >= 400 ? c.getErrorStream() : c.getInputStream();
-                r.body = in == null ? new byte[0] : readAll(in);
+                r.etag = c.getHeaderField("ETag");
+                if (r.status == 304) {
+                    r.body = new byte[0];
+                } else {
+                    InputStream in = r.status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    r.body = in == null ? new byte[0] : readAll(in);
+                }
                 c.disconnect();
                 synchronized (this) { active = b; }
                 return r;
