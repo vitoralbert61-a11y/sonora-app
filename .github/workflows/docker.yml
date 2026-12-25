@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
@@ -27,6 +27,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       # imagem para Raspberry Pi (arm64) e PC (amd64)
       - uses: docker/build-push-action@v6
+        id: build
         with:
           context: .
           file: server/Dockerfile
@@ -41,3 +42,15 @@ jobs:
             org.opencontainers.image.description=Servidor de música do Sonora para o Umbrel
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # registra a versão pronta (e o sha256) na branch "imagem": é por aqui que dá para conferir
+      # que a imagem já existe antes de atualizar a loja da comunidade
+      - name: Guardar a versão pronta na branch "imagem"
+        run: |
+          mkdir /tmp/img && cd /tmp/img
+          printf '%s\n%s\n' "${{ steps.v.outputs.version }}" "${{ steps.build.outputs.digest }}" > imagem.txt
+          git init -q -b imagem
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add imagem.txt
+          git commit -q -m "Imagem ${{ steps.v.outputs.version }} de ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" imagem
