@@ -344,8 +344,11 @@ app.put('/api/me', async (req, res) => {
 // gostos e histórico (mais tocadas, ouvir de novo, buscas): seguem a pessoa em qualquer aparelho
 app.get('/api/me/data', (req, res) => res.json(readJSON(path.join(userDir(req.user), 'data.json'), {})));
 app.put('/api/me/data', async (req, res) => {
-  const b = req.body && typeof req.body === 'object' ? req.body : {};
-  await writeJSON(path.join(userDir(req.user), 'data.json'), b);
+  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  // junta com o que já estava guardado: um app mais antigo não conhece os campos novos (ex.: "tastes")
+  // e não pode apagar a escolha de estilos da pessoa
+  const file = path.join(userDir(req.user), 'data.json');
+  await writeJSON(file, { ...readJSON(file, {}), ...b });
   res.json({ ok: true });
 });
 
@@ -395,7 +398,7 @@ app.delete('/api/users/:id', adminOnly, async (req, res) => {
 });
 
 app.get('/api/library', (req, res) => {
-  res.json({ tracks: library.tracks, scannedAt: library.scannedAt, scanning: scan.running });
+  res.json({ tracks: library.tracks, scannedAt: library.scannedAt, scanning: scan.running, blockedStyles: [...BLOCKED_STYLES] });
 });
 
 app.get('/api/scan', (req, res) => res.json(scan));

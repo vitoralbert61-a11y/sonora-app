@@ -32,6 +32,9 @@ O APK de teste é assinado sempre com a mesma chave (`app/sonora.keystore`). Por
 - `Server.java` — os endereços, o login e as chamadas ao servidor.
 - `Downloads.java` — as músicas offline e o cache de capas.
 
+## Meus estilos
+No primeiro login cada pessoa escolhe os estilos de que gosta, entre os que existem na biblioteca (3 músicas ou mais; os de `BLOCKED_STYLES` não aparecem). Fica em `tastes` no `data.json` do usuário e muda em **Menu → Meus estilos**. O Início usa só esses estilos, e cada prateleira, mix e fila automática segue **um estilo só** (não existem mais estilos "vizinhos").
+
 ## Modo demonstração
 Sem servidor, o app oferece **"Experimentar sem servidor"**: ele liga um servidor de mentira dentro do próprio app (`DemoServer.java`, só em 127.0.0.1) com 9 músicas de exemplo em `app/src/main/assets/demo/`. Playlists e gostos da demonstração ficam no celular; **"Sair da demonstração"** apaga tudo isso.
 
@@ -52,7 +55,7 @@ A Play Store recebe um arquivo `.aab` assinado com uma **chave de upload** que f
    - `SONORA_KEYSTORE_PASSWORD`: a senha do arquivo
    - `SONORA_KEY_ALIAS`: `upload`
    - `SONORA_KEY_PASSWORD`: a senha da chave
-4. Rode **"Gerar APK"** em *Run workflow*. Além do APK, sai o artefato **Sonora-aab**, que é o arquivo para enviar no Play Console.
+4. Rode **"Gerar APK"** em *Run workflow*. Além do APK, sai o artefato **Sonora-aab** (e a branch `aab`), que é o arquivo para enviar no Play Console.
 5. No Play Console, deixe ativada a **Assinatura de apps do Google Play**: o Google guarda a chave final e a sua é só a de envio.
 
 Antes de cada envio, aumente `versionCode` em `app/build.gradle`.

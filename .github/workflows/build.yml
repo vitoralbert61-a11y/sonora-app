@@ -56,7 +56,19 @@ jobs:
           rm -f "$RUNNER_TEMP/upload.jks"
       - uses: actions/upload-artifact@v4
         if: hashFiles('app/build/outputs/bundle/release/*.aab') != ''
+        continue-on-error: true
         with:
           name: Sonora-aab
           path: app/build/outputs/bundle/release/*.aab
           retention-days: 7
+      - name: Guardar o .aab na branch "aab"
+        if: github.ref == 'refs/heads/main' && hashFiles('app/build/outputs/bundle/release/*.aab') != ''
+        run: |
+          mkdir /tmp/aab && cp app/build/outputs/bundle/release/*.aab /tmp/aab/Sonora.aab
+          cd /tmp/aab
+          git init -q -b aab
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add Sonora.aab
+          git commit -q -m "AAB de ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" aab

@@ -44,7 +44,7 @@ const gstore = {
 };
 const ukey = (k) => (S.uid ? `u.${S.uid}.${k}` : k);
 // gostos e histórico seguem a pessoa em qualquer aparelho (ficam guardados no servidor)
-const SYNC_KEYS = ['plays', 'recent', 'searches'];
+const SYNC_KEYS = ['plays', 'recent', 'searches', 'tastes'];
 const store = {
   get(k, d) { return gstore.get(ukey(k), d); },
   set(k, v) { gstore.set(ukey(k), v); if (SYNC_KEYS.includes(k)) markSync(); },
@@ -55,7 +55,10 @@ async function pushData() {
   if (!syncDirty || !S.uid || S.offline) return;
   syncDirty = false;
   const body = {};
-  for (const k of SYNC_KEYS) body[k] = store.get(k, k === 'plays' ? {} : []);
+  for (const k of SYNC_KEYS) {
+    const v = store.get(k, k === 'plays' ? {} : k === 'tastes' ? null : []);
+    if (v !== null) body[k] = v;
+  }
   try { await api('me/data', { method: 'PUT', body, raw: true }); } catch { syncDirty = true; }
 }
 async function pullData() {
@@ -70,11 +73,17 @@ async function pullData() {
   const rec = [...recLocal];
   for (const r of d.recent || []) if (!rec.some((x) => key(x) === key(r))) { rec.push(r); changed = true; }
   const srch = [...new Set([...store.get('searches', []), ...(d.searches || [])])].slice(0, 10);
+  // estilos preferidos: vale a escolha mais nova (feita neste ou em outro aparelho)
+  const tl = store.get('tastes', null), tr = d.tastes;
+  if (tr && Array.isArray(tr.styles) && (!tl || (tr.at || 0) > (tl.at || 0))) { gstore.set(ukey('tastes'), tr); changed = true; }
+  else if (tl && (!tr || (tl.at || 0) > (tr.at || 0))) markSync();
+  tastesPulled = true;
   gstore.set(ukey('plays'), plays); gstore.set(ukey('recent'), rec.slice(0, 24)); gstore.set(ukey('searches'), srch);
   // o que só este aparelho tinha sobe para o servidor
   const local = JSON.stringify([Object.keys(plays).length, rec.length]), remote = JSON.stringify([Object.keys(d.plays || {}).length, (d.recent || []).length]);
   if (local !== remote) markSync();
   if (changed && S.tab === 'home' && !S.stack.length && libLoaded) { buildQuickPicks(); render(); }
+  maybeAskTastes();
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pushData(); });
 
@@ -160,7 +169,7 @@ function img(id, cls = '', extra = '') {
 // Aqui cada música ganha um ESTILO limpo, usado na reprodução automática, nos mixes e nos chips de gênero.
 // Ordem de prioridade: lista de artistas (estilos-artistas.js) → "MC ..." = funk → nome da pasta → nome do álbum
 // → tag de gênero (+ ano) → palavras do título ("montagem", "slowed"...) → estilo mais comum do artista.
-const { STYLES, STYLE_NAME, STYLE_NEAR, styleText, styleFromArtist, styleFromTitle, styleFromTag, styleFromName, styleOf, styleInfo, artistParts } = window.Estilos;
+const { STYLES, STYLE_NAME, styleText, styleFromArtist, styleFromTitle, styleFromTag, styleFromName, styleOf, styleInfo, artistParts } = window.Estilos;
 function computeStyles(tracks) {
   const byArtist = new Map();
   const over = store.get('styleFix', {}); // estilos corrigidos pela pessoa (no menu da música)
@@ -188,6 +197,10 @@ function computeStyles(tracks) {
   S.byStyle = new Map();
   for (const t of tracks) if (t._style) { if (!S.byStyle.has(t._style)) S.byStyle.set(t._style, []); S.byStyle.get(t._style).push(t.id); }
 }
+// uma cor fixa para cada estilo (cartões, prateleiras e tela de escolha)
+const STYLE_HUE = { flashback: 318, rock: 6, rock_classico: 22, sertanejo: 34, nordeste: 44, pagode: 152, axe: 50, mpb: 96, rap_br: 262, rap: 238, reggae: 128,
+  latina: 346, eletronica: 190, pop: 332, rnb: 278, jazz: 214, classica: 202, country: 28, gospel: 224, infantil: 170, funk: 300, phonk: 254 };
+const styleHue = (st) => STYLE_HUE[st] ?? hue(st);
 const styleLabel = (t) => (t && t._style ? STYLE_NAME[t._style] : (t && t.genre) || '');
 
 // ---------------- biblioteca ----------------
@@ -229,36 +242,64 @@ function indexLibrary(tracks) {
   buildQuickPicks();
 }
 
-// escolhas rápidas: metade dos artistas que você mais ouve, metade surpresa
+// ---- estilos preferidos de cada pessoa ----
+// store 'tastes': { styles: [ids], at } — escolhidos no primeiro login e no menu "Meus estilos".
+// Sem escolha (ou "Pular"), vale a biblioteca inteira; mas cada lista continua sendo de UM estilo só.
+let tastesPulled = false;
+/** Músicas que são mesmo desse estilo (sem as de pista fraca e sem os artistas que a pessoa tirou). */
+function stylePool(st) {
+  const bl = styleBlocked(st);
+  return (S.byStyle?.get(st) || []).filter((id) => fitsStyle(S.byId.get(id), st, bl));
+}
+/** Estilos que dá para escolher: os que existem na biblioteca, do maior para o menor. */
+function libraryStyles() {
+  const blocked = new Set(S.blockedStyles || []);
+  return [...(S.byStyle?.keys() || [])].filter((st) => STYLE_NAME[st] && !blocked.has(st) && S.byStyle.get(st).filter((id) => fitsStyle(S.byId.get(id), st)).length >= 3)
+    .sort((a, b) => S.byStyle.get(b).length - S.byStyle.get(a).length);
+}
+/** Estilos escolhidos que existem na biblioteca, ou null se a pessoa não escolheu. */
+function myStyles() {
+  const t = store.get('tastes', null);
+  if (!t || !t.styles || !t.styles.length) return null;
+  const lib = new Set(libraryStyles());
+  const l = t.styles.filter((st) => lib.has(st));
+  return l.length ? new Set(l) : null;
+}
+const mainStyle = (name) => (S.artistStyle && S.artistStyle.get(name)) || null;
+
+// escolhas rápidas: uma lista por estilo (nunca misturadas); metade dos artistas que você mais ouve, metade surpresa
 function buildQuickPicks() {
   const plays = store.get('plays', {});
-  const pool = S.homeChip ? (S.genres.find((g) => g.name === S.homeChip)?.ids || []) : S.tracks.map((t) => t.id);
   const artistScore = new Map();
   for (const [id, n] of Object.entries(plays)) { const t = S.byId.get(id); if (t) artistScore.set(t.artist, (artistScore.get(t.artist) || 0) + n); }
-  const fav = shuffleArr(pool.filter((id) => artistScore.has(S.byId.get(id).artist))).slice(0, 10);
-  const rest = shuffleArr(pool.filter((id) => !fav.includes(id))).slice(0, 20 - fav.length);
-  S.qp = shuffleArr([...fav, ...rest]);
+  const pick = (pool, n) => {
+    const fav = shuffleArr(pool.filter((id) => artistScore.has(S.byId.get(id).artist))).slice(0, n / 2);
+    const rest = shuffleArr(pool.filter((id) => !fav.includes(id))).slice(0, n - fav.length);
+    return shuffleArr([...fav, ...rest]);
+  };
+  const chosen = S.homeChip && Object.keys(STYLE_NAME).find((k) => STYLE_NAME[k] === S.homeChip && S.byStyle.has(k));
+  const list = chosen ? [chosen] : S.homeChip ? [] : topStyles(4);
+  S.qpBy = list.map((st) => ({ st, ids: pick(stylePool(st), chosen ? 20 : 12) })).filter((x) => x.ids.length);
+  // biblioteca sem estilo reconhecido (ou filtro por um gênero solto): uma lista só
+  S.qp = S.qpBy.length ? [] : pick(S.homeChip ? (S.genres.find((g) => g.name === S.homeChip)?.ids || []) : S.tracks.map((t) => t.id), 20);
 }
 
 function topArtists(n) {
   const plays = store.get('plays', {});
+  const mine = myStyles();
   const score = new Map();
   for (const [id, c] of Object.entries(plays)) { const t = S.byId.get(id); if (t) score.set(t.artist, (score.get(t.artist) || 0) + c); }
-  return [...S.artists].sort((a, b) => (score.get(b.name) || 0) - (score.get(a.name) || 0) || b.ids.length - a.ids.length).slice(0, n);
+  return S.artists.filter((a) => !mine || mine.has(mainStyle(a.name)))
+    .sort((a, b) => (score.get(b.name) || 0) - (score.get(a.name) || 0) || b.ids.length - a.ids.length).slice(0, n);
 }
 
-// mix de um artista: músicas dele + de artistas do mesmo gênero
+// mix de um artista: músicas dele + de outros artistas do MESMO estilo (nunca de estilos parecidos)
 function mixFor(name) {
   const ar = S.artistByName.get(name);
   if (!ar) return [];
-  const own = shuffleArr(ar.ids.slice()).slice(0, 18);
-  const gs = new Set(ar.ids.map((id) => S.byId.get(id)._style).filter(Boolean));
-  let others = S.tracks.filter((t) => t.artist !== name && (gs.size ? gs.has(t._style) : true)).map((t) => t.id);
-  if (others.length < 10 && gs.size) {
-    const near = new Set([...gs].flatMap((g) => STYLE_NEAR[g] || []));
-    others = others.concat(S.tracks.filter((t) => t.artist !== name && near.has(t._style)).map((t) => t.id));
-  }
-  if (others.length < 10 && !gs.size) others = S.tracks.filter((t) => t.artist !== name).map((t) => t.id);
+  const st = mainStyle(name);
+  const own = shuffleArr(ar.ids.filter((id) => !st || S.byId.get(id)._style === st)).slice(0, 18);
+  let others = st ? stylePool(st).filter((id) => S.byId.get(id).artist !== name) : [];
   others = shuffleArr(others).slice(0, 32);
   const out = [];
   while (own.length || others.length) {
@@ -281,6 +322,7 @@ function applyLibrary(tracks, pls, { quiet = false } = {}) {
   shownSig = sig;
   indexLibrary(tracks); // a biblioteca inteira continua visível mesmo sem conexão
   render();
+  setTimeout(maybeAskTastes, 0);
   return true;
 }
 
@@ -293,6 +335,7 @@ async function loadLibrary(opts = {}) {
     scheduleReconnect();
     return;
   }
+  if (Array.isArray(lib.blockedStyles)) S.blockedStyles = lib.blockedStyles;
   applyLibrary(lib.tracks, pls, opts);
   showOffline();
   if (S.offline) scheduleReconnect();
@@ -446,7 +489,9 @@ function render() {
   navDir = 'tab';
   const top = S.stack[S.stack.length - 1];
   $('#backBtn').classList.toggle('hidden', !top);
-  $('#top').classList.toggle('clear', !!top && ['artist', 'album', 'playlist'].includes(top.type));
+  $('#top').classList.toggle('clear', top ? ['artist', 'album', 'playlist'].includes(top.type) : S.tab === 'home');
+  document.documentElement.classList.toggle('at-home', !top && S.tab === 'home');
+  onTopScroll();
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === S.tab));
   if (!top) {
     setHeader(S.tab === 'home' ? 'brand' : 'title', TAB_TITLES[S.tab]);
@@ -460,7 +505,8 @@ function render() {
   if (top.type === 'playlist') return renderPlaylist(top.id);
   if (top.type === 'list') return renderList(top);
 }
-window.addEventListener('scroll', () => { $('#top').classList.toggle('scrolled', window.scrollY > 140); }, { passive: true });
+function onTopScroll() { $('#top').classList.toggle('scrolled', window.scrollY > (S.stack.length ? 140 : 24)); }
+window.addEventListener('scroll', onTopScroll, { passive: true });
 
 function renderEmpty() {
   if (!isAdmin()) {
@@ -546,35 +592,53 @@ function tileMix(ar) {
 }
 
 // ----- início -----
+/** Prateleira de músicas de UM estilo: tocar qualquer uma continua só nesse estilo. */
+function styleShelf({ st, ids }) {
+  const label = `${STYLE_NAME[st]} para você`;
+  const ctx = reg(ids, { type: 'qp', label });
+  const cols = [];
+  for (let i = 0; i < ids.length; i += 4) cols.push(`<div class="qp-col">${ids.slice(i, i + 4).map((id, k) => trackRow(S.byId.get(id), i + k, ctx)).join('')}</div>`);
+  return `<div class="st-shelf" style="--h:${styleHue(st)}">${shelf(STYLE_NAME[st], cols.join(''), { kicker: 'Para você', more: `data-stylemix="${esc(st)}"`, moreLabel: 'Tocar mix' })}</div>`;
+}
 function renderHome() {
-  const chips = S.genres.slice(0, 8);
+  const mine = myStyles();
+  const chips = mine ? topStyles(20).map((st) => ({ name: STYLE_NAME[st] })) : S.genres.filter((g) => !(S.blockedStyles || []).some((b) => STYLE_NAME[b] === g.name)).slice(0, 8);
+  if (S.homeChip && !chips.some((g) => g.name === S.homeChip)) { S.homeChip = ''; buildQuickPicks(); }
   const recents = store.get('recent', []).map(recentTile).filter(Boolean).slice(0, 16);
   const pool = S.homeChip ? new Set(S.genres.find((g) => g.name === S.homeChip)?.ids || []) : null;
-  const albums = [...S.albums].filter((a) => !pool || a.ids.some((id) => pool.has(id))).sort((a, b) => b.mtime - a.mtime).slice(0, 16);
-  const artists = topArtists(12).filter((ar) => !pool || ar.ids.some((id) => pool.has(id)));
-  const mixes = topArtists(8).filter((ar) => !pool || ar.ids.some((id) => pool.has(id))).slice(0, 6);
-  const cols = [];
-  const qpCtx = reg(S.qp, { type: 'qp', label: 'Escolhas rápidas' });
-  for (let i = 0; i < S.qp.length; i += 4) {
-    cols.push(`<div class="qp-col">${S.qp.slice(i, i + 4).map((id, k) => trackRow(S.byId.get(id), i + k, qpCtx)).join('')}</div>`);
+  // álbum entra se a maior parte dele for dos estilos da pessoa
+  const albumOk = (a) => (pool ? a.ids.some((id) => pool.has(id)) : !mine || a.ids.filter((id) => mine.has(S.byId.get(id)._style)).length * 2 >= a.ids.length);
+  const albums = S.albums.filter(albumOk).sort((a, b) => b.mtime - a.mtime).slice(0, 16);
+  const ranked = topArtists(Infinity).filter((ar) => !pool || ar.ids.some((id) => pool.has(id)));
+  const artists = ranked.slice(0, 12), mixes = ranked.slice(0, 6);
+  const on = (k) => homeSection(k);
+  const styleQp = on('qp') ? S.qpBy.map(styleShelf) : [];
+  let plainQp = '';
+  if (on('qp') && S.qp.length) {
+    const cols = [], ctx = reg(S.qp, { type: 'qp', label: 'Escolhas rápidas' });
+    for (let i = 0; i < S.qp.length; i += 4) cols.push(`<div class="qp-col">${S.qp.slice(i, i + 4).map((id, k) => trackRow(S.byId.get(id), i + k, ctx)).join('')}</div>`);
+    plainQp = shelf('Escolhas rápidas', cols.join(''), { kicker: 'Comece a ouvir com uma música', more: 'id="qpPlay"', moreLabel: 'Tocar tudo' });
   }
   const pls = S.playlists.filter((p) => p.trackIds.length);
-  const on = (k) => homeSection(k);
-  const styleMixes = topStyles(10).filter((st) => !pool || S.byStyle.get(st).some((id) => pool.has(id)));
+  const styleMixes = topStyles(20).filter((st) => !S.homeChip || STYLE_NAME[st] === S.homeChip);
   const cur = S.byId.get(S.queue[S.index]);
+  const canPick = libraryStyles().length >= 2;
   view.innerHTML =
     `<div class="greet"><div class="greet-hi">${greeting()}${S.user ? ', ' + esc(firstName(S.user.name)) : ''}</div></div>` +
     (isDemo() ? `<button class="demo-note" id="demoNote">${ICON.server}<span><b>Modo demonstração.</b> Você está ouvindo músicas de exemplo. Toque aqui para conectar o seu servidor Sonora.</span></button>` : '') +
+    (chips.length ? `<div class="chips" id="homeChips"><button class="chip${!S.homeChip ? ' on' : ''}" data-chip="">Tudo</button>${chips.map((g) => `<button class="chip${S.homeChip === g.name ? ' on' : ''}" data-chip="${esc(g.name)}">${esc(g.name)}</button>`).join('')}${canPick ? `<button class="chip chip-edit" id="editTastes">${ICON.edit}Meus estilos</button>` : ''}</div>` : '') +
     (cur && on('continue') && !S.homeChip ? `<section class="cont" id="contCard">${img(cur.id, 'cont-pic')}
       <div class="cont-meta"><div class="kicker">Continuar ouvindo</div><div class="t1">${esc(cur.title)}</div><div class="t2">${esc(cur.artist)}${S.ctxLabel ? ' • ' + esc(S.ctxLabel) : ''}</div>
       <div class="cont-bar"><i style="width:${playing.dur ? Math.min(100, (playing.pos / playing.dur) * 100) : 0}%"></i></div></div>
       <button class="play-big sm play" id="contPlay" aria-label="Tocar"><svg viewBox="0 0 24 24"><path class="fill ico-play" d="M8 5l12 7-12 7z"/><path class="fill ico-pause" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button></section>` : '') +
-    (chips.length ? `<div class="chips" id="homeChips"><button class="chip${!S.homeChip ? ' on' : ''}" data-chip="">Tudo</button>${chips.map((g) => `<button class="chip${S.homeChip === g.name ? ' on' : ''}" data-chip="${esc(g.name)}">${esc(g.name)}</button>`).join('')}</div>` : '') +
-    (cols.length && on('qp') ? shelf('Escolhas rápidas', cols.join(''), { kicker: 'Comece a ouvir com uma música', more: 'id="qpPlay"', moreLabel: 'Tocar tudo' }) : '') +
+    (styleMixes.length && on('styles') ? shelf(mine ? 'Seus estilos' : 'Mixes por estilo', styleMixes.map(tileStyle).join(''), { kicker: 'Um mix para cada um' }) : '') +
+    plainQp + (styleQp[0] || '') +
     (recents.length && on('again') && !S.homeChip ? shelf('Ouvir de novo', `<div class="again">${recents.join('')}</div>`) : '') +
-    (styleMixes.length && on('styles') ? shelf('Mixes por estilo', styleMixes.map(tileStyle).join(''), { kicker: 'Uma rádio para cada estilo' }) : '') +
+    (styleQp[1] || '') +
     (mixes.length && on('mixes') ? shelf('Mixes para você', mixes.map(tileMix).join('')) : '') +
+    (styleQp[2] || '') +
     (albums.length && on('albums') ? shelf('Adicionados recentemente', albums.map(tileAlbum).join(''), { more: 'data-goto="albums"' }) : '') +
+    (styleQp[3] || '') +
     (artists.length && on('artists') ? shelf('Seus artistas', artists.map(tileArtist).join(''), { more: 'data-goto="artists"' }) : '') +
     (pls.length && on('playlists') && !S.homeChip ? shelf('Suas playlists', pls.map(tilePlaylist).join(''), { more: 'data-goto="playlists"' }) : '') +
     `<div class="home-edit"><button class="more-btn" id="homeEdit">${ICON.edit} Personalizar o Início</button></div>`;
@@ -587,6 +651,7 @@ function renderHome() {
   if (qpBtn) qpBtn.onclick = () => playList(S.qp, 0, false, { type: 'qp', label: 'Escolhas rápidas' });
   const hc = $('#homeChips');
   if (hc) hc.onclick = (e) => {
+    if (e.target.closest('#editTastes')) return openTastes(false);
     const c = e.target.closest('[data-chip]'); if (!c) return;
     S.homeChip = c.dataset.chip; buildQuickPicks(); render();
   };
@@ -598,24 +663,27 @@ const HOME_SECTIONS = [['continue', 'Continuar ouvindo'], ['qp', 'Escolhas rápi
 const homeSection = (k) => store.get('homeOff', []).indexOf(k) < 0;
 function greeting() { const h = new Date().getHours(); return h < 5 ? 'Boa noite' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0];
+/** Estilos do Início: os escolhidos pela pessoa (ou todos), começando pelos que ela mais ouve. */
 function topStyles(n) {
   if (!S.byStyle) return [];
   const plays = store.get('plays', {});
-  const score = (st) => S.byStyle.get(st).reduce((a, id) => a + (plays[id] || 0), 0);
-  return [...S.byStyle.keys()].filter((st) => S.byStyle.get(st).length >= 3 && STYLE_NAME[st])
-    .sort((a, b) => score(b) - score(a) || S.byStyle.get(b).length - S.byStyle.get(a).length).slice(0, n);
+  const mine = myStyles();
+  const score = new Map(libraryStyles().filter((st) => !mine || mine.has(st)).map((st) => [st, S.byStyle.get(st).reduce((a, id) => a + (plays[id] || 0), 0)]));
+  return [...score.keys()].sort((a, b) => score.get(b) - score.get(a) || S.byStyle.get(b).length - S.byStyle.get(a).length).slice(0, n);
 }
+/** Capas de álbuns diferentes de um estilo (as 3 primeiras viram o leque do cartão). */
+function stylePics(st, n = 3) {
+  const seen = new Set(), out = [];
+  for (const id of S.byStyle.get(st) || []) { const k = S.byId.get(id)._album; if (!seen.has(k)) { seen.add(k); out.push(id); if (out.length >= n) break; } }
+  return out;
+}
+const fanHtml = (st) => `<div class="fan">${stylePics(st).map((id) => img(id)).join('')}</div>`;
 function tileStyle(st) {
-  const ids = S.byStyle.get(st);
-  const pics = [...new Set(ids.map((id) => S.byId.get(id)._album))].slice(0, 4).map((k) => S.albumByKey.get(k)).filter(Boolean);
-  const h = hue(st);
-  return `<div class="tile" data-stylemix="${esc(st)}"><div class="mix smix" style="--h:${h}">
-    <div class="smix-pics">${pics.map((a) => img(a.ids[0])).join('')}</div>
-    <div class="lab"><small>Mix</small>${esc(STYLE_NAME[st])}</div><div class="bar" style="background:hsl(${h},75%,55%)"></div></div>
-    <div class="t2" style="margin-top:8px">${plural(ids.length, 'música', 'músicas')}</div></div>`;
+  return `<div class="tile stile" data-stylemix="${esc(st)}" style="--h:${styleHue(st)}">${fanHtml(st)}
+    <div class="lab"><small>Mix</small>${esc(STYLE_NAME[st])}</div></div>`;
 }
 function playStyleMix(st) {
-  const ids = shuffleArr((S.byStyle.get(st) || []).slice()).slice(0, 80);
+  const ids = shuffleArr(stylePool(st)).slice(0, 80);
   if (ids.length) playList(ids, 0, false, { type: 'style', name: st, label: `Mix ${STYLE_NAME[st]}` });
 }
 
@@ -640,16 +708,18 @@ function renderExplore() {
   const albums = [...S.albums].sort((a, b) => b.mtime - a.mtime).slice(0, 16);
   const plays = store.get('plays', {});
   const top = Object.entries(plays).filter(([id]) => S.byId.has(id)).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([id]) => id);
-  const moods = (list, kind) => `<div class="mood-grid">${list.map((g) =>
-    `<button class="mood" style="--c:hsl(${hue(g.name)},65%,55%)" data-filter="${kind}" data-value="${esc(kind === 'genre' ? g.name : g.d)}">${esc(g.name)}</button>`).join('')}</div>`;
+  const moods = (list, kind) => `<div class="mood-grid">${list.map((g) => {
+    const st = kind === 'genre' ? Object.keys(STYLE_NAME).find((k) => STYLE_NAME[k] === g.name) : null;
+    return `<button class="mood" style="--h:${st ? styleHue(st) : hue(g.name)}" data-filter="${kind}" data-value="${esc(kind === 'genre' ? g.name : g.d)}"><span>${esc(g.name)}</span>${img(g.ids[0])}</button>`;
+  }).join('')}</div>`;
   view.innerHTML = `<div class="explore-btns">
       <button id="exNew">${ICON.spark}Novidades</button>
       <button id="exTop">${ICON.clock}Mais tocadas</button>
       <button id="exAll">${ICON.shuffle}Tudo aleatório</button>
     </div>` +
     (albums.length ? shelf('Novos na biblioteca', albums.map(tileAlbum).join('')) : '') +
-    (S.genres.length ? shelf('Gêneros', moods(S.genres, 'genre')) : '') +
-    (S.decades.length ? shelf('Décadas', moods(S.decades, 'decade')) : '') +
+    (S.genres.length ? `<div class="section-title">Gêneros</div>${moods(S.genres, 'genre')}` : '') +
+    (S.decades.length ? `<div class="section-title">Décadas</div>${moods(S.decades, 'decade')}` : '') +
     (top.length ? `<div class="section-title">Suas mais tocadas</div>${rowsHtml(top, { label: 'Mais tocadas' })}` : '');
   $('#exNew').onclick = () => go({ type: 'list', title: 'Novidades', kind: 'new' });
   $('#exTop').onclick = () => top.length ? go({ type: 'list', title: 'Mais tocadas', kind: 'top' }) : toast('Ouça algumas músicas primeiro');
@@ -1101,6 +1171,7 @@ function mainMenu() {
       ['scan', 'Atualizar biblioteca', ICON.refresh, async () => { try { await api('scan', { method: 'POST' }); toast('Atualizando biblioteca…'); pollScan(); } catch (e) { toast(e.message); } }],
       ['users', 'Usuários', ICON.users, () => usersSheet(), true],
     ] : []),
+    ['tastes', 'Meus estilos', ICON.heart, () => openTastes(false)],
     ['snd', 'Som: transição e equalizador', ICON.eq, () => soundSheet(), true],
     ['look', 'Aparência', ICON.palette, () => lookSheet(), true],
     ['me', 'Minha conta', ICON.artist, () => accountSheet(), true],
@@ -1108,6 +1179,64 @@ function mainMenu() {
     ...(N && N.batteryOk && !N.batteryOk() ? [['bat', 'Permitir tocar com a tela desligada', ICON.clock, () => N.askBattery()]] : []),
     ['out', isDemo() ? 'Sair da demonstração' : 'Sair', ICON.logout, logout, false, 'danger'],
   ]);
+}
+
+// ---------------- meus estilos (primeiro login e menu) ----------------
+let tastesFirst = false, tastesSel = new Set(), tastesAsked = false;
+function openTastes(first) {
+  const list = libraryStyles();
+  if (list.length < 2) { if (!first) toast('Ainda não há estilos suficientes na biblioteca'); return; }
+  tastesFirst = first;
+  const saved = store.get('tastes', null);
+  tastesSel = new Set((saved && saved.styles || []).filter((st) => list.includes(st)));
+  $('#tastesTitle').textContent = first ? `Oi, ${firstName(S.user?.name) || 'tudo bem'}! Do que você gosta?` : 'Meus estilos';
+  $('#tastesSub').textContent = first ? 'Marque os seus estilos. O Sonora monta o seu Início com eles, cada mix em um estilo só.' : 'O seu Início e os seus mixes usam só os estilos marcados.';
+  $('#tastesClose').classList.toggle('hidden', first);
+  $('#tastesSkip').classList.toggle('hidden', !first);
+  $('#tastesGrid').innerHTML = list.map((st) => `<button type="button" class="taste" data-taste="${esc(st)}" style="--h:${styleHue(st)}" aria-pressed="false">
+    ${fanHtml(st)}<span class="taste-name">${esc(STYLE_NAME[st])}</span><span class="taste-n">${plural(S.byStyle.get(st).length, 'música', 'músicas')}</span>
+    <span class="taste-ok"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg></span></button>`).join('');
+  $('.tastes-scroll').scrollTop = 0;
+  paintTastes();
+  openLayer('tastes', $('#tastes'));
+}
+function paintTastes() {
+  const all = document.querySelectorAll('#tastesGrid [data-taste]');
+  all.forEach((b) => b.setAttribute('aria-pressed', tastesSel.has(b.dataset.taste)));
+  const n = tastesSel.size, save = $('#tastesSave');
+  save.disabled = !n;
+  save.textContent = !n ? 'Escolha pelo menos 1 estilo' : tastesFirst ? `Começar com ${plural(n, 'estilo', 'estilos')}` : `Salvar ${plural(n, 'estilo', 'estilos')}`;
+  $('#tastesAll').textContent = n === all.length ? 'Desmarcar todos' : 'Marcar todos';
+}
+const closeTastes = () => { if (layers.length && layers[layers.length - 1].name === 'tastes') history.back(); };
+function saveTastes(styles) {
+  store.set('tastes', { styles, at: Date.now() });
+  pushData();
+  S.homeChip = '';
+  buildQuickPicks();
+  closeTastes();
+  if (!S.stack.length) { if (S.tab !== 'home' && tastesFirst) setTab('home'); else render(); window.scrollTo(0, 0); }
+}
+$('#tastesGrid').onclick = (e) => {
+  const b = e.target.closest('[data-taste]'); if (!b) return;
+  const st = b.dataset.taste;
+  if (tastesSel.has(st)) tastesSel.delete(st); else tastesSel.add(st);
+  paintTastes();
+};
+$('#tastesAll').onclick = () => {
+  const all = [...document.querySelectorAll('#tastesGrid [data-taste]')].map((b) => b.dataset.taste);
+  tastesSel = new Set(tastesSel.size === all.length ? [] : all);
+  paintTastes();
+};
+$('#tastesSave').onclick = () => { if (tastesSel.size) { const msg = tastesFirst ? 'Pronto! Seu Início está com a sua cara' : 'Estilos salvos'; saveTastes([...tastesSel]); toast(msg); } };
+$('#tastesSkip').onclick = () => { saveTastes([]); toast('Você pode escolher depois no menu'); };
+$('#tastesClose').onclick = closeTastes;
+/** Pergunta uma vez por pessoa, depois de saber (pelo servidor) que ela ainda não escolheu em outro aparelho. */
+function maybeAskTastes() {
+  if (tastesAsked || !tastesPulled || !S.uid || S.offline || !S.tracks.length || layers.length) return;
+  if (store.get('tastes', null) || !$('#login').classList.contains('hidden') || libraryStyles().length < 2) return;
+  tastesAsked = true;
+  openTastes(true);
 }
 
 // ---------------- usuários ----------------
@@ -1267,11 +1396,9 @@ function radioProfile() {
     artists.add(t.artist);
     if (t.year > 1900) { const d = Math.floor(t.year / 10); decades.set(d, (decades.get(d) || 0) + w); }
   });
-  const tot = [...styles.values()].reduce((a, b) => a + b, 0);
-  // estilos com pelo menos 20% do peso (uma playlist de rock com uma de funk perdida continua rock)
-  let main = [...styles.entries()].filter(([, w]) => w / tot >= 0.2).sort((a, b) => b[1] - a[1]);
-  if (!main.length && styles.size) main = [[...styles.entries()].sort((a, b) => b[1] - a[1])[0]];
-  const share = new Map(main.map(([s, w]) => [s, w / main.reduce((a, [, x]) => a + x, 0)]));
+  // a rádio segue UM estilo só: o que mais pesa no que você pôs para tocar (sem misturar estilos)
+  const main = [...styles.entries()].sort((a, b) => b[1] - a[1])[0];
+  const share = new Map(main ? [[main[0], 1]] : []);
   return { ids, share, artists, decades };
 }
 
@@ -1348,14 +1475,10 @@ function radioFor(exclude, n) {
   // estilo pequeno: repete músicas do mesmo estilo (as que tocaram há mais tempo) antes de pensar em outro estilo
   if (out.length < n) fill(new Set(S.queue.slice(-Math.min(40, Math.max(8, Math.floor(stylePoolSize(P) * 0.5))))));
   if (out.length < n) fill(new Set(S.queue.slice(-6)));
-  // só usa estilos vizinhos quando o estilo quase não tem músicas (menos de 12)
-  if (out.length < n && P.share.size && stylePoolSize(P) < 12) {
-    const near = [...new Set([...P.share.keys()].flatMap((s) => STYLE_NEAR[s] || []))].filter((s) => !P.share.has(s));
-    for (const s of near) {
-      const bl = styleBlocked(s);
-      push(weighted((S.byStyle.get(s) || []).filter((id) => !exclude.has(id) && offlineOk(id) && fitsStyle(S.byId.get(id), s, bl)), n));
-    }
-  }
+  // estilo bem pequeno: melhor repetir do que trazer música de outro estilo
+  if (out.length < n) fill(new Set(S.queue.slice(-1)));
+  // só sobraram artistas "pulados há pouco": melhor tocar o estilo do que a música parar
+  if (!out.length) for (const st of P.share.keys()) push(shuffleArr(stylePool(st).filter((id) => id !== S.queue[S.queue.length - 1] && offlineOk(id))));
   // mistura sem deixar duas do mesmo artista seguidas quando possível
   let res = shuffleArr(out);
   for (let i = 1; i < res.length; i++) {
@@ -1404,7 +1527,11 @@ function trackChanged(newId) {
         const sk = store.get('styleSkips', {});
         const k = st + '|' + t.artist;
         sk[k] = (sk[k] || 0) + 1;
-        if (sk[k] >= 2) { blockInStyle(st, t.artist); delete sk[k]; }
+        if (sk[k] >= 2) {
+          // só tira o artista se o estilo continuar com músicas suficientes sem ele
+          if (stylePool(st).filter((id) => S.byId.get(id).artist !== t.artist).length >= 6) blockInStyle(st, t.artist);
+          delete sk[k];
+        }
         store.set('styleSkips', sk);
       }
       // tira da fila as próximas automáticas desse artista
@@ -1595,19 +1722,30 @@ function updateNowPlaying(t) {
   }
 }
 
-// cor de fundo do player a partir da capa
+// cor de fundo do player, do mini player e do topo do Início a partir da capa (viva, mas sem estourar)
+function vivid(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+  const h = !d ? 0 : mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  const s0 = !d ? 0 : d / (1 - Math.abs(2 * l - 1));
+  return { h: Math.round(h * 60), s: s0 < 0.08 ? Math.round(s0 * 100) : Math.round(Math.min(0.62, Math.max(0.34, s0 * 1.25)) * 100) };
+}
 function tintFrom(im) {
-  const set = (c) => $('#full').style.setProperty('--full-tint', c);
+  const set = (h, s) => {
+    $('#full').style.setProperty('--full-tint', `hsl(${h},${s}%,24%)`);
+    document.documentElement.style.setProperty('--amb-h', h); document.documentElement.style.setProperty('--amb-s', s + '%');
+    document.documentElement.classList.add('amb');
+  };
   const run = () => {
     try {
       const c = document.createElement('canvas'); c.width = c.height = 8;
       const x = c.getContext('2d'); x.drawImage(im, 0, 0, 8, 8);
       const d = x.getImageData(0, 0, 8, 8).data; let r = 0, g = 0, b = 0;
       for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
-      const n = d.length / 4; set(`rgb(${(r / n) * 0.6 | 0},${(g / n) * 0.6 | 0},${(b / n) * 0.6 | 0})`);
-    } catch { set('#2a2a2a'); }
+      const n = d.length / 4, v = vivid(r / n, g / n, b / n); set(v.h, v.s);
+    } catch { set(0, 0); }
   };
-  if (im.complete && im.naturalWidth) run(); else { im.onload = run; set('#2a2a2a'); }
+  if (im.complete && im.naturalWidth) run(); else im.onload = run;
 }
 
 // ---- painel "A seguir" / "Relacionado" ----
@@ -2318,6 +2456,7 @@ async function start() {
       const lib = JSON.parse(N.cachedLibrary() || 'null');
       const pls = JSON.parse(N.cachedPlaylists() || '[]');
       if (lib && lib.tracks && lib.tracks.length) {
+        if (Array.isArray(lib.blockedStyles)) S.blockedStyles = lib.blockedStyles;
         applyLibrary(lib.tracks, pls);
         libLoaded = true;
         restoreState();

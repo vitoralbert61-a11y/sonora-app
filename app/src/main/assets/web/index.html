@@ -135,6 +135,25 @@
     </div>
   </section>
 
+  <!-- Escolha dos estilos preferidos (primeiro login e menu "Meus estilos") -->
+  <section id="tastes" class="tastes hidden" role="dialog" aria-modal="true" aria-labelledby="tastesTitle">
+    <div class="tastes-scroll">
+      <div class="tastes-head">
+        <button id="tastesClose" class="icon-btn" aria-label="Fechar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <h2 id="tastesTitle"></h2>
+        <p id="tastesSub"></p>
+      </div>
+      <div id="tastesGrid" class="tastes-grid"></div>
+    </div>
+    <div class="tastes-foot">
+      <button type="button" class="pill white" id="tastesSave"></button>
+      <div class="tastes-links">
+        <button type="button" id="tastesAll"></button>
+        <button type="button" id="tastesSkip">Pular por enquanto</button>
+      </div>
+    </div>
+  </section>
+
   <!-- Menu de ações (bottom sheet) -->
   <div id="sheet" class="sheet hidden">
     <div class="sheet-card">
