@@ -431,11 +431,17 @@ function setTab(tab) {
 
 // camadas (tela cheia / painel / menu) entram no histórico para o "voltar" do celular funcionar
 const layers = [];
+// tela larga (computador, tablet deitado): menu ao lado e a fila sempre aberta dentro do player
+const wideMq = window.matchMedia ? window.matchMedia('(min-width: 900px)') : { matches: false };
+const fullOpen = () => layers.some((l) => l.name === 'full');
+const lockScroll = () => document.documentElement.classList.toggle('locked', layers.some((l) => l.name === 'full' || l.name === 'tastes'));
 function openLayer(name, el) {
   clearTimeout(el._closeT);
   el.classList.remove('hidden', 'closing');
   el.style.transform = ''; el.style.transition = '';
   layers.push({ name, el }); history.pushState({ layer: name }, '');
+  lockScroll();
+  if (name === 'full' && wideMq.matches) renderPanel();
   document.body.classList.toggle('sheet-open', layers.some((l) => l.name === 'sheet'));
 }
 function goFromLayer(v) {
@@ -445,6 +451,7 @@ function goFromLayer(v) {
 function closeTopLayer() {
   const l = layers.pop();
   if (!l) return;
+  lockScroll();
   const el = l.el;
   if (l.name === 'sheet' && sheetOnClose) { const f = sheetOnClose; sheetOnClose = null; f(); }
   document.body.classList.toggle('sheet-open', layers.some((x) => x.name === 'sheet'));
@@ -487,6 +494,7 @@ function render() {
     view.classList.add('anim-' + navDir);
   }
   navDir = 'tab';
+  requestAnimationFrame(shelfArrows);
   const top = S.stack[S.stack.length - 1];
   $('#backBtn').classList.toggle('hidden', !top);
   $('#top').classList.toggle('clear', top ? ['artist', 'album', 'playlist'].includes(top.type) : S.tab === 'home');
@@ -559,9 +567,23 @@ function mountTrackList(container, ids, ctxOpts = {}, opts = {}) {
 function shelf(title, inner, o = {}) {
   return `<section class="shelf">
     <div class="shelf-head"><div>${o.kicker ? `<div class="kicker">${esc(o.kicker)}</div>` : ''}<h3>${esc(title)}</h3></div>
-    ${o.more ? `<button class="more-btn" ${o.more}>${o.moreLabel || 'Mais'}</button>` : ''}</div>
+    <div class="shelf-side">${o.more ? `<button class="more-btn" ${o.more}>${o.moreLabel || 'Mais'}</button>` : ''}
+      <span class="sh-nav"><button class="sh-btn" data-sh="-1" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><button class="sh-btn" data-sh="1" aria-label="Avançar"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></span></div></div>
     <div class="hscroll ${o.cls || ''}">${inner}</div></section>`;
 }
+// no computador não há dedo para arrastar: as prateleiras que passam da tela ganham setas
+function shelfArrows() {
+  if (!wideMq.matches) return;
+  view.querySelectorAll('.shelf').forEach((sh) => {
+    const h = sh.querySelector('.hscroll'), nav = sh.querySelector('.sh-nav');
+    if (!h || !nav) return;
+    const max = h.scrollWidth - h.clientWidth;
+    nav.classList.toggle('on', max > 8);
+    const upd = () => { nav.children[0].disabled = h.scrollLeft < 8; nav.children[1].disabled = h.scrollLeft > h.scrollWidth - h.clientWidth - 8; };
+    upd(); h.onscroll = upd;
+  });
+}
+window.addEventListener('resize', shelfArrows);
 function tileAlbum(a) {
   return `<div class="tile" data-album="${esc(a.key)}">${img(a.ids[0])}
     <div class="t1">${esc(a.name)}</div><div class="t2">Álbum • ${esc(a.artist)}</div></div>`;
@@ -990,6 +1012,8 @@ function renderSearch() {
 
 // ----- cliques na tela (delegação) -----
 view.addEventListener('click', (e) => {
+  const ar0 = e.target.closest('[data-sh]');
+  if (ar0) { const h = ar0.closest('.shelf').querySelector('.hscroll'); h.scrollBy({ left: +ar0.dataset.sh * h.clientWidth * 0.85, behavior: 'smooth' }); return; }
   const more = e.target.closest('[data-more]');
   const row = e.target.closest('.row[data-ctx]');
   if (row) {
@@ -1751,7 +1775,7 @@ function tintFrom(im) {
 // ---- painel "A seguir" / "Relacionado" ----
 function openPanel(which) {
   S.panel = which;
-  if ($('#fullPanel').classList.contains('hidden')) openLayer('panel', $('#fullPanel'));
+  if (!wideMq.matches && $('#fullPanel').classList.contains('hidden')) openLayer('panel', $('#fullPanel'));
   renderPanel();
 }
 // "A seguir: …" embaixo dos controles
@@ -1764,7 +1788,7 @@ function updateUpNext() {
 }
 function renderPanel() {
   updateUpNext();
-  if ($('#fullPanel').classList.contains('hidden')) return;
+  if ($('#fullPanel').classList.contains('hidden') && !(wideMq.matches && fullOpen())) return;
   document.querySelectorAll('#panelTabs button').forEach((b) => b.classList.toggle('on', b.dataset.ft === S.panel));
   const body = $('#panelBody');
   const cur = S.byId.get(S.queue[S.index]);
@@ -1826,6 +1850,16 @@ function clearQueue() {
 }
 document.querySelectorAll('[data-ft]').forEach((b) => (b.onclick = () => openPanel(b.dataset.ft)));
 $('#panelClose').onclick = () => history.back();
+if (wideMq.addEventListener) wideMq.addEventListener('change', () => { renderPanel(); shelfArrows(); });
+// barra do player no computador: anterior, tempo, fila, volume e clique na linha para avançar
+$('#miniPrev').onclick = () => prev();
+$('#miniQueue').onclick = () => { S.panel = 'queue'; openLayer('full', $('#full')); };
+$('#miniSeek').onclick = (e) => {
+  const r = e.currentTarget.getBoundingClientRect(), d = curDur();
+  if (!wideMq.matches || !d) return;
+  const to = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d;
+  if (N) N.seek(Math.round(to * 1000)); else { endFade(); audio.currentTime = to; }
+};
 
 // eventos do áudio
 const seek = $('#seek');
@@ -1845,6 +1879,7 @@ function paintTime(c, d) {
   playing.pos = c || 0; if (d) playing.dur = d;
   $('#miniBar').style.width = d ? (c / d) * 100 + '%' : '0';
   $('#tCur').textContent = fmt(c); $('#tDur').textContent = fmt(d);
+  $('#miniTime').textContent = d ? `${fmt(c)} / ${fmt(d)}` : '';
   if (!seeking && d) { seek.value = (c / d) * 1000; paintRange(seek); }
   if (!N && 'mediaSession' in navigator && d && isFinite(d) && navigator.mediaSession.setPositionState) {
     try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: audio.playbackRate }); } catch {}
@@ -2091,7 +2126,9 @@ seek.addEventListener('change', () => {
   seeking = false;
 });
 const vol = $('#volume');
-vol.addEventListener('input', () => { baseVol = vol.value / 100; if (!xf.on) audio.volume = baseVol; paintRange(vol); store.set('volume', baseVol); });
+const mvol = $('#miniVol');
+function setVol(v) { baseVol = v / 100; if (!xf.on) audio.volume = baseVol; for (const r of [vol, mvol]) { r.value = v; paintRange(r); } store.set('volume', baseVol); }
+for (const r of [vol, mvol]) r.addEventListener('input', () => setVol(+r.value));
 
 // controles na tela de bloqueio / fone bluetooth (navegador)
 if (!N && 'mediaSession' in navigator) {
@@ -2118,7 +2155,7 @@ function saveState() {
 function restoreState() {
   const st = store.get('state', null);
   const v = store.get('volume', 1);
-  baseVol = v; audio.volume = v; vol.value = Math.round(v * 100); paintRange(vol);
+  baseVol = v; audio.volume = v; for (const r of [vol, mvol]) { r.value = Math.round(v * 100); paintRange(r); }
   S.ctxLabel = store.get('ctxLabel', '');
   if (N) return maybeRestore();
   if (!st || !st.queue) return;
